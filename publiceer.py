@@ -1,5 +1,5 @@
 """Publiceert een nieuwe versie: python publiceer.py 1.3.1 "Wat er nieuw is"
-Vereist git en de GitHub CLI (gh), ingelogd op de repository."""
+Vereist git en de GitHub CLI (gh), ingelogd op de repository (alleen REST-API)."""
 import hashlib, json, os, re, subprocess, sys, zipfile
 
 FILES = ("app.py", "start.bat", "static/index.html")
@@ -20,13 +20,17 @@ with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
         z.write(f, f)
 sha = hashlib.sha256(open(zpath, "rb").read()).hexdigest()
 
-repo = run("gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner")
+url = run("git", "remote", "get-url", "origin")
+repo = re.sub(r"(\.git)?$", "", url.split("github.com/")[1].replace(":", "/"))
 tag = f"v{version}"
 run("git", "add", *FILES)
 if subprocess.run(["git", "diff", "--cached", "--quiet"]).returncode:
     run("git", "commit", "-m", f"Versie {version}")
     run("git", "push")
-run("gh", "release", "create", tag, zpath, "--title", f"Stockbeheer {version}", "--notes", notes or f"Versie {version}")
+rel = json.loads(run("gh", "api", "--method", "POST", f"repos/{repo}/releases", "-f", f"tag_name={tag}",
+                     "-f", "target_commitish=main", "-f", f"name=Stockbeheer {version}", "-f", f"body={notes or 'Versie ' + version}"))
+run("gh", "api", "--method", "POST", "-H", "Content-Type: application/zip",
+    f"https://uploads.github.com/repos/{repo}/releases/{rel['id']}/assets?name=stockbeheer-update.zip", "--input", zpath)
 manifest = {"version": version, "notes": notes,
             "url": f"https://github.com/{repo}/releases/download/{tag}/stockbeheer-update.zip", "sha256": sha}
 json.dump(manifest, open("update.json", "w"), indent=2, ensure_ascii=False)

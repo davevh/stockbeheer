@@ -1,0 +1,10 @@
+data/
+backups/
+vorige_versie/
+python/
+dist/
+build/
+__pycache__/
+*.db
+*.xlsx
+*.spec

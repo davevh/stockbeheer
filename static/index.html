@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>Stockbeheer</title>
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{
+  --bg:#f4f3ef; --panel:#ffffff; --ink:#1d2321; --muted:#6b7370; --line:#e3e1da;
+  --side:#1f2b28; --side-ink:#d9e2de; --side-muted:#8fa19a; --accent:#2f7a5f; --accent-soft:#e3f0ea;
+  --warn:#b4541f; --warn-soft:#fbeee4; --red:#b23a3a;
+}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 "Segoe UI",system-ui,-apple-system,sans-serif;color:var(--ink);background:var(--bg);display:flex;height:100vh;overflow:hidden}
+button{font:inherit;cursor:pointer}
+input,select,textarea{font:inherit;color:inherit}
+/* sidebar */
+aside{width:250px;flex:none;background:var(--side);color:var(--side-ink);display:flex;flex-direction:column}
+.brand{padding:20px 20px 14px;font-weight:650;font-size:17px;letter-spacing:.2px}
+.brand small{display:block;font-weight:400;font-size:12px;color:var(--side-muted)}
+.glabel{padding:14px 20px 6px;font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:var(--side-muted);display:flex;justify-content:space-between;align-items:center}
+.glabel button{background:none;border:0;color:var(--side-muted);font-size:18px;line-height:1;padding:0 2px}
+.glabel button:hover{color:#fff}
+#groups{overflow:auto;flex:1;padding:0 10px 10px}
+.g{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-radius:7px;cursor:pointer;gap:8px}
+.g:hover{background:rgba(255,255,255,.06)}
+.g.on{background:rgba(255,255,255,.12);color:#fff}
+.g .n{font-size:12px;color:var(--side-muted);white-space:nowrap}
+.g .low{background:var(--warn);color:#fff;border-radius:9px;padding:0 6px;font-size:11px;margin-left:4px}
+.sidefoot{padding:14px 20px;font-size:12px;color:var(--side-muted);border-top:1px solid rgba(255,255,255,.08)}
+.sidefoot b{color:var(--side-ink);font-weight:600}
+/* main */
+main{flex:1;display:flex;flex-direction:column;min-width:0}
+nav{display:flex;gap:2px;padding:0 24px;background:var(--panel);border-bottom:1px solid var(--line)}
+nav button{background:none;border:0;padding:15px 14px 13px;color:var(--muted);border-bottom:2px solid transparent;font-weight:500}
+nav button:hover{color:var(--ink)}
+nav button.on{color:var(--ink);border-bottom-color:var(--accent)}
+.bar{display:flex;align-items:center;gap:10px;padding:18px 24px 12px;flex-wrap:wrap}
+.bar h1{font-size:20px;margin:0 auto 0 0;font-weight:650}
+.bar h1 small{font-size:13px;color:var(--muted);font-weight:400;margin-left:8px}
+.scanbox{display:flex}.scanbox select{border:1px solid var(--line);border-right:0;border-radius:7px 0 0 7px;background:#faf9f6;padding:0 6px}.scanbox .search{border-radius:0 7px 7px 0}
+.search{padding:7px 10px;border:1px solid var(--line);border-radius:7px;background:#fff;width:180px}
+.chk{display:flex;align-items:center;gap:6px;color:var(--muted);user-select:none}
+.btn{border:1px solid var(--line);background:#fff;border-radius:7px;padding:7px 12px;color:var(--ink);text-decoration:none;display:inline-block}
+.btn:hover{border-color:#c9c6bc}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.pri:hover{filter:brightness(1.08)}
+.btn.sm{padding:3px 9px;font-size:13px}
+.content{flex:1;overflow:auto;padding:0 24px 24px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px}
+.stats{display:flex;gap:12px;padding:0 24px 14px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 16px;min-width:150px}
+.stat div{font-size:12px;color:var(--muted)}
+.stat b{font-size:19px;font-weight:650}
+table{width:100%;border-collapse:collapse}
+th{position:sticky;top:0;background:#faf9f6;text-align:left;font-weight:600;font-size:12px;color:var(--muted);padding:9px 10px;border-bottom:1px solid var(--line);white-space:nowrap;z-index:1}
+td{padding:7px 10px;border-bottom:1px solid #efede7;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+tbody tr:hover td{background:#fafaf7}
+.r{text-align:right;font-variant-numeric:tabular-nums}
+.zero{color:#b7bbb8}
+.pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px}
+.pill.low{background:var(--warn-soft);color:var(--warn)}
+.pill.ok{background:var(--accent-soft);color:var(--accent)}
+.neg{color:var(--red);font-weight:600}
+td.act{text-align:right}
+td.act button{margin-left:4px}
+.link{color:var(--ink);cursor:pointer}
+.link:hover{text-decoration:underline}
+.qhead th{text-align:center;border-left:1px solid var(--line)}
+.ql{border-left:1px solid var(--line)}
+input.cell{width:90px;padding:4px 6px;border:1px solid var(--line);border-radius:5px;text-align:right}
+input.cell.changed{border-color:var(--accent);background:var(--accent-soft)}
+.empty{padding:40px;text-align:center;color:var(--muted)}
+/* modal */
+.ov{position:fixed;inset:0;background:rgba(20,26,24,.35);display:none;align-items:flex-start;justify-content:center;padding-top:8vh;z-index:10}
+.ov.show{display:flex}
+.modal{background:#fff;border-radius:12px;width:520px;max-width:94vw;max-height:84vh;overflow:auto;box-shadow:0 20px 50px rgba(0,0,0,.2)}
+.modal h2{margin:0;padding:18px 22px 4px;font-size:17px}
+.modal .sub{padding:0 22px;color:var(--muted)}
+.modal .body{padding:16px 22px}
+.modal .foot{padding:12px 22px 18px;display:flex;justify-content:flex-end;gap:8px}
+.f{display:flex;flex-direction:column;gap:4px;margin-bottom:12px}
+.f label{font-size:12px;color:var(--muted)}
+.f input,.f select,.f textarea{padding:8px 10px;border:1px solid var(--line);border-radius:7px}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-bottom:14px}
+.seg button{flex:1;border:0;background:#fff;padding:9px}
+.seg button.on.in{background:var(--accent);color:#fff}
+.seg button.on.out{background:var(--warn);color:#fff}
+.hist td{font-size:13px;padding:5px 8px}
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:var(--side);color:#fff;padding:10px 18px;border-radius:8px;opacity:0;transition:.25s;pointer-events:none;z-index:20}
+.toast.show{opacity:1}
+.toast.err{background:var(--red)}
+.note{color:var(--muted);font-size:13px}
+.section{padding:18px 20px;border-bottom:1px solid var(--line)}
+.section:last-child{border-bottom:0}
+.section h3{margin:0 0 6px;font-size:15px}
+details{margin-top:8px}summary{cursor:pointer;font-weight:500;padding:4px 0}
+.warnbox{background:var(--warn-soft);color:var(--warn);padding:10px 14px;border-radius:8px;margin:0 24px 12px}
+</style>
+</head>
+<body>
+<aside>
+  <div class="brand">Stockbeheer<small id="ver">lokaal op deze pc</small></div>
+  <div class="glabel">Productgroepen <button title="Nieuwe productgroep" onclick="editGroup()">+</button></div>
+  <div id="groups"></div>
+  <div class="sidefoot"><div id="sidefoot"></div><button class="btn sm" style="margin-top:10px;background:transparent;color:var(--side-ink);border-color:rgba(255,255,255,.2)" onclick="quitApp()">Afsluiten</button></div>
+</aside>
+<main>
+  <nav id="tabs">
+    <button data-v="stock" class="on">Stock</button>
+    <button data-v="quarter">Kwartaaloverzicht</button>
+    <button data-v="prices">Prijzen</button>
+    <button data-v="count">Inventaris tellen</button>
+    <button data-v="low">Lage stock</button>
+    <button data-v="onfact">Import uit onFact</button>
+    <button data-v="settings">Back-up &amp; instellingen</button>
+  </nav>
+  <div id="warn"></div>
+  <div class="bar" id="bar"></div>
+  <div class="stats" id="stats"></div>
+  <div class="content"><div class="card" id="view"></div></div>
+</main>
+
+<div class="ov" id="ov"><div class="modal" id="modal"></div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+const S = {view:'stock', group:null, groups:[], instock:true, q:'', year:new Date().getFullYear()};
+const $ = s => document.querySelector(s);
+const nf = new Intl.NumberFormat('nl-BE',{maximumFractionDigits:2});
+const eur = new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR'});
+const n = v => (v===0||v===null||v===undefined) ? '<span class="zero">0</span>' : (v<0?`<span class="neg">${nf.format(v)}</span>`:nf.format(v));
+const esc = s => String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const today = () => new Date().toISOString().slice(0,10);
+const KIND = {in:'In', out:'Uit', begin:'Beginstock', telling:'Telling', correctie:'Correctie'};
+
+async function api(path, opt={}){
+  const r = await fetch(path, opt.body ? {method:opt.method||'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(opt.body)} : {method:opt.method||'GET'});
+  const j = await r.json();
+  if(!r.ok){ toast(j.error||'Fout', true); throw new Error(j.error); }
+  return j;
+}
+function toast(msg, err){ const t=$('#toast'); t.textContent=msg; t.className='toast show'+(err?' err':''); clearTimeout(t._h); t._h=setTimeout(()=>t.className='toast',2600); }
+function modal(html){ $('#modal').innerHTML=html; $('#ov').classList.add('show'); const f=$('#modal input:not([type=hidden])'); f&&f.focus(); }
+function close_(){ $('#ov').classList.remove('show'); }
+$('#ov').addEventListener('mousedown',e=>{ if(e.target.id==='ov') close_(); });
+document.addEventListener('keydown',e=>{ if(e.key==='Escape') close_(); });
+$('#tabs').addEventListener('click',e=>{ const v=e.target.dataset.v; if(!v) return; S.view=v; document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.v===v)); render(); });
+
+async function loadGroups(){
+  S.groups = await api('/api/groups');
+  if(!S.group && S.groups.length) S.group = S.groups[0].id;
+  const tot = S.groups.reduce((a,g)=>a+g.value,0), low = S.groups.reduce((a,g)=>a+g.n_low,0);
+  $('#groups').innerHTML = S.groups.map(g=>`<div class="g ${g.id===S.group?'on':''}" onclick="pickGroup(${g.id})" ondblclick="editGroup(${g.id})" title="Dubbelklik om te hernoemen">
+     <span>${esc(g.name)}</span><span class="n">${g.n_stock}/${g.n}${g.n_low?`<span class="low">${g.n_low}</span>`:''}</span></div>`).join('');
+  $('#sidefoot').innerHTML = `Totale stockwaarde<br><b>${eur.format(tot)}</b>${low?`<br>${low} artikel(s) onder minimum`:''}`;
+}
+function pickGroup(id){ S.group=id; S.q=''; loadGroups(); render(); }
+const grp = () => S.groups.find(g=>g.id===S.group) || {};
+
+async function render(){
+  $('#stats').innerHTML=''; $('#warn').innerHTML='';
+  ({stock:vStock, quarter:vQuarter, prices:vPrices, count:vCount, low:vLow, onfact:vOnfact, settings:vSettings})[S.view]();
+  checkBackup();
+}
+
+/* ------------- STOCK ------------- */
+async function vStock(){
+  const g=grp();
+  $('#bar').innerHTML = `<h1>${esc(g.name||'')}<small>${g.n_stock} van ${g.n} artikels op stock</small></h1>
+    <span class="scanbox"><select id="scank" title="Wat gebeurt er na het scannen?"><option value="in" ${S.scank==='out'?'':'selected'}>In</option><option value="out" ${S.scank==='out'?'selected':''}>Uit</option></select><input id="scan" class="search" style="width:190px" placeholder="▮▯▮ Scan barcode…" onkeydown="if(event.key==='Enter'){event.preventDefault();scan(this.value)}"></span>
+    <input class="search" placeholder="Zoek artikel, kleur, code…" value="${esc(S.q)}" oninput="S.q=this.value;clearTimeout(S._t);S._t=setTimeout(vStockTable,200)">
+    <label class="chk"><input type="checkbox" ${S.instock?'checked':''} onchange="S.instock=this.checked;vStockTable()"> Alleen met stock</label>
+    <a class="btn" href="/api/export/stock.csv?group=${S.group}&instock=${S.instock?1:0}">Exporteer naar Excel</a>
+    <button class="btn pri" onclick="editProduct()">+ Nieuw artikel</button>`;
+  $('#stats').innerHTML = `<div class="stat"><div>Stockwaarde groep</div><b>${eur.format(g.value||0)}</b></div>
+    <div class="stat"><div>Artikels op stock</div><b>${g.n_stock}</b></div>
+    <div class="stat"><div>Onder minimum</div><b>${g.n_low}</b></div>`;
+  vStockTable();
+  setTimeout(()=>$('#scan')&&$('#scan').focus(),50);
+}
+async function scan(code){
+  code=code.trim(); if(!code) return;
+  S.scank=$('#scank').value; $('#scan').value='';
+  const r=await api('/api/barcode?code='+encodeURIComponent(code));
+  if(r.found){ S.list=[r.product]; book(r.product.id, S.scank); }
+  else { toast('Onbekende barcode: nieuw artikel aanmaken'); editProduct(0, code); }
+}
+async function vStockTable(){
+  const list = await api(`/api/products?group=${S.group}&instock=${S.instock?1:0}&q=${encodeURIComponent(S.q)}`);
+  S.list = list;
+  $('#view').innerHTML = !list.length ? `<div class="empty">Geen artikels${S.instock?' met stock':''} gevonden.</div>` :
+  `<table><thead><tr><th>Artikel</th><th>Kleur</th><th>Code</th><th class="r">Aankoopprijs</th><th class="r">Stock</th><th class="r">Waarde</th><th>Minimum</th><th></th></tr></thead><tbody>
+  ${list.map(p=>`<tr><td><span class="link" onclick="showProduct(${p.id})">${esc(p.name)}</span></td><td>${esc(p.color)}</td><td>${esc(p.code)}</td>
+    <td class="r">${eur.format(p.purchase_price||0)}</td><td class="r"><b>${n(p.stock)}</b></td><td class="r">${p.stock?eur.format(p.stock*p.purchase_price):'<span class="zero">–</span>'}</td>
+    <td>${p.min_active?(p.stock<=p.min_stock?`<span class="pill low">min ${nf.format(p.min_stock)}</span>`:`<span class="pill ok">min ${nf.format(p.min_stock)}</span>`):''}</td>
+    <td class="act"><button class="btn sm" onclick="book(${p.id},'in')">+ In</button><button class="btn sm" onclick="book(${p.id},'out')">− Uit</button></td></tr>`).join('')}
+  </tbody></table>`;
+}
+async function findP(id){ return (S.list||[]).find(p=>p.id===id) || (await api(`/api/products`)).find(p=>p.id===id); }
+async function book(id, kind){
+  const p = await findP(id);
+  modal(`<h2>${esc(p.name)} ${esc(p.color)}</h2><div class="sub">Huidige stock: <b>${nf.format(p.stock)}</b></div>
+   <div class="body"><div class="seg"><button class="in ${kind==='in'?'on':''}" onclick="setKind('in')">Inkomend</button><button class="out ${kind==='out'?'on':''}" onclick="setKind('out')">Uitgaand</button></div>
+   <input type="hidden" id="bk" value="${kind}">
+   <div class="row2"><div class="f"><label>Aantal</label><input id="bq" type="number" min="0" step="1" value="1"></div>
+   <div class="f"><label>Datum</label><input id="bd" type="date" value="${today()}"></div></div>
+   <div class="f"><label>Opmerking (bv. factuur- of bestelnummer)</label><input id="bn"></div></div>
+   <div class="foot"><button class="btn" onclick="close_()">Annuleren</button><button class="btn pri" onclick="saveBook(${id})">Boeken</button></div>`);
+  $('#bq').select();
+  $('#modal').onkeydown=e=>{ if(e.key==='Enter') saveBook(id); };
+}
+function setKind(k){ $('#bk').value=k; document.querySelectorAll('.seg button').forEach(b=>b.classList.toggle('on',b.classList.contains(k))); }
+async function saveBook(id){
+  const qty=parseFloat($('#bq').value); if(!(qty>0)) return toast('Geef een aantal groter dan 0',true);
+  await api('/api/movements',{body:{product_id:id,kind:$('#bk').value,qty,date:$('#bd').value,note:$('#bn').value}});
+  close_(); toast(($('#bk')?.value||'')==='out'?'Uitgeboekt':'Geboekt'); await loadGroups(); refresh();
+}
+function refresh(){ if(S.view==='stock') { vStock(); } else render(); }
+async function showProduct(id){
+  const p = await findP(id); const h = await api(`/api/movements?product=${id}`);
+  modal(`<h2>${esc(p.name)} ${esc(p.color)}</h2><div class="sub">${esc(p.group_name)}${p.ean?' · barcode '+esc(p.ean):''} · stock <b>${nf.format(p.stock)}</b> · aankoop ${eur.format(p.purchase_price)}${p.sale_price?' · verkoop '+eur.format(p.sale_price):''}${p.onfact_id?' · gekoppeld aan onFact':''}</div>
+   <div class="body">${p.note?`<p class="note">${esc(p.note)}</p>`:''}
+   <table class="hist"><thead><tr><th>Datum</th><th>Soort</th><th class="r">Aantal</th><th>Opmerking</th><th></th></tr></thead><tbody>
+   ${h.map(m=>`<tr><td>${m.date}</td><td>${KIND[m.kind]||m.kind}</td><td class="r">${n(m.qty)}</td><td>${esc(m.note)}</td><td><button class="btn sm" title="Boeking verwijderen" onclick="delMove(${m.id},${id})">×</button></td></tr>`).join('') || '<tr><td colspan=5 class="note">Nog geen boekingen</td></tr>'}
+   </tbody></table></div>
+   <div class="foot"><button class="btn" onclick="archive(${id})">Artikel verwijderen</button><button class="btn" onclick="editProduct(${id})">Bewerken</button><button class="btn pri" onclick="book(${id},'in')">Boeken</button></div>`);
+}
+async function delMove(mid,pid){ if(!confirm('Deze boeking verwijderen?')) return; await api('/api/movements/'+mid,{method:'DELETE'}); toast('Boeking verwijderd'); await loadGroups(); S.list=null; showProduct(pid); if(S.view==='stock') vStockTable(); }
+async function archive(id){ if(!confirm('Artikel verbergen uit alle lijsten? (de historiek blijft bewaard)')) return; await api('/api/products/'+id,{method:'DELETE'}); close_(); await loadGroups(); refresh(); }
+async function editProduct(id, ean){
+  const p = id ? await findP(id) : {group_id:S.group,name:'',color:'',code:'',ean:ean||'',purchase_price:0,min_stock:0,min_active:0,note:''};
+  modal(`<h2>${id?'Artikel bewerken':'Nieuw artikel'}</h2><div class="body">
+   <div class="f"><label>Productgroep</label><select id="pg">${S.groups.map(g=>`<option value="${g.id}" ${g.id===p.group_id?'selected':''}>${esc(g.name)}</option>`).join('')}</select></div>
+   <div class="row2"><div class="f"><label>Artikel / maat</label><input id="pn" value="${esc(p.name)}"></div><div class="f"><label>Kleur</label><input id="pc" value="${esc(p.color)}"></div></div>
+   <div class="row2"><div class="f"><label>Code (optioneel)</label><input id="pk" value="${esc(p.code)}"></div><div class="f"><label>Barcode (scan of typ)</label><input id="pe" value="${esc(p.ean||'')}" onkeydown="if(event.key==='Enter')event.preventDefault()"></div></div>
+   <div class="row2"><div class="f"><label>Aankoopprijs (€)</label><input id="pp" type="number" step="0.01" value="${p.purchase_price}"></div><div></div></div>
+   <div class="row2"><div class="f"><label>Minimumstock</label><input id="pm" type="number" value="${p.min_stock}"></div>
+   <div class="f"><label>&nbsp;</label><label class="chk"><input id="pa" type="checkbox" ${p.min_active?'checked':''}> Waarschuwen bij lage stock</label></div></div>
+   ${id?'':`<div class="f"><label>Huidige stock</label><input id="ps" type="number" value="0"></div>`}
+   <div class="f"><label>Notitie (partnummer, leverancier, …)</label><textarea id="pt" rows="2">${esc(p.note)}</textarea></div></div>
+   <div class="foot"><button class="btn" onclick="close_()">Annuleren</button><button class="btn pri" onclick="saveProduct(${id||0})">Opslaan</button></div>`);
+}
+async function saveProduct(id){
+  const b={id:id||null,group_id:+$('#pg').value,name:$('#pn').value.trim(),color:$('#pc').value.trim(),code:$('#pk').value.trim(),ean:$('#pe').value.trim(),
+    purchase_price:parseFloat($('#pp').value)||0,min_stock:parseFloat($('#pm').value)||0,min_active:$('#pa').checked?1:0,note:$('#pt').value,start_stock:$('#ps')?.value};
+  if(!b.name) return toast('Vul een artikelnaam in',true);
+  await api('/api/products',{body:b}); close_(); toast(id?'Opgeslagen':'Artikel aangemaakt'); S.list=null; await loadGroups(); refresh();
+}
+function editGroup(id){
+  const g = S.groups.find(x=>x.id===id)||{name:''};
+  modal(`<h2>${id?'Productgroep hernoemen':'Nieuwe productgroep'}</h2><div class="body"><div class="f"><label>Naam</label><input id="gn" value="${esc(g.name)}"></div></div>
+   <div class="foot"><button class="btn" onclick="close_()">Annuleren</button><button class="btn pri" onclick="saveGroup(${id||0})">Opslaan</button></div>`);
+  $('#modal').onkeydown=e=>{ if(e.key==='Enter') saveGroup(id||0); };
+}
+async function saveGroup(id){ const name=$('#gn').value.trim(); if(!name) return; const r=await api('/api/groups',{body:{id:id||null,name}}); close_(); S.group=r.id; await loadGroups(); render(); }
+
+/* ------------- KWARTAAL ------------- */
+async function vQuarter(){
+  const g=grp();
+  $('#bar').innerHTML = `<h1>Kwartaaloverzicht<small>${esc(g.name)}</small></h1>
+    <select class="btn" onchange="S.year=+this.value;vQuarter()">${[0,1,2].map(i=>S.year-1+i).filter((v,i,a)=>a.indexOf(v)===i).concat([new Date().getFullYear()]).filter((v,i,a)=>a.indexOf(v)===i).sort().map(y=>`<option ${y===S.year?'selected':''}>${y}</option>`).join('')}</select>
+    <label class="chk"><input type="checkbox" ${S.instock?'checked':''} onchange="S.instock=this.checked;vQuarter()"> Alleen artikels met beweging of stock</label>
+    <a class="btn" href="/api/export/quarter.csv?group=${S.group}&year=${S.year}">Exporteer naar Excel</a>`;
+  let d = await api(`/api/quarter?group=${S.group}&year=${S.year}`);
+  if(S.instock) d=d.filter(r=>r.begin||r.end||[1,2,3,4].some(q=>r['in'+q]||r['out'+q]));
+  const tot = k => d.reduce((a,r)=>a+(r[k]||0),0);
+  $('#stats').innerHTML = [1,2,3,4].map(q=>`<div class="stat"><div>Kwartaal ${q}</div><b>+${nf.format(tot('in'+q))} / −${nf.format(tot('out'+q))}</b></div>`).join('') + `<div class="stat"><div>Waarde eind ${S.year}</div><b>${eur.format(tot('value'))}</b></div>`;
+  $('#view').innerHTML = !d.length?'<div class="empty">Geen gegevens voor dit jaar.</div>':`<table><thead>
+   <tr class="qhead"><th colspan=3 style="border-left:0"></th><th>Begin</th>${[1,2,3,4].map(q=>`<th colspan=3>Kwartaal ${q}</th>`).join('')}<th colspan=2>Einde</th></tr>
+   <tr><th>Artikel</th><th>Kleur</th><th class="r">IKP</th><th class="r ql">Stock</th>${[1,2,3,4].map(()=>`<th class="r ql">In</th><th class="r">Uit</th><th class="r">Rest</th>`).join('')}<th class="r ql">Stock</th><th class="r">Waarde</th></tr></thead><tbody>
+   ${d.map(r=>`<tr><td>${esc(r.name)}</td><td>${esc(r.color)}</td><td class="r">${nf.format(r.price)}</td><td class="r ql">${n(r.begin)}</td>
+     ${[1,2,3,4].map(q=>`<td class="r ql">${n(r['in'+q])}</td><td class="r">${n(r['out'+q])}</td><td class="r"><b>${n(r['rest'+q])}</b></td>`).join('')}
+     <td class="r ql"><b>${n(r.end)}</b></td><td class="r">${eur.format(r.value)}</td></tr>`).join('')}
+   <tr><td><b>Totaal</b></td><td></td><td></td><td class="r ql"><b>${nf.format(tot('begin'))}</b></td>${[1,2,3,4].map(q=>`<td class="r ql"><b>${nf.format(tot('in'+q))}</b></td><td class="r"><b>${nf.format(tot('out'+q))}</b></td><td class="r"><b>${nf.format(tot('rest'+q))}</b></td>`).join('')}<td class="r ql"><b>${nf.format(tot('end'))}</b></td><td class="r"><b>${eur.format(tot('value'))}</b></td></tr>
+   </tbody></table>`;
+}
+
+/* ------------- PRIJZEN ------------- */
+async function vPrices(){
+  const g=grp();
+  $('#bar').innerHTML = `<h1>Aankoopprijzen<small>${esc(g.name)}</small></h1>
+    <input class="search" placeholder="Zoek…" value="${esc(S.q)}" oninput="S.q=this.value;clearTimeout(S._t);S._t=setTimeout(vPrices,250)">
+    <span class="note">Hele groep</span><input id="pct" class="cell" type="number" step="0.1" placeholder="+ / − %"><button class="btn" onclick="applyPct()">Toepassen</button>
+    <button class="btn pri" onclick="savePrices()">Wijzigingen opslaan</button>`;
+  const list = await api(`/api/products?group=${S.group}&q=${encodeURIComponent(S.q)}`);
+  $('#view').innerHTML = `<table><thead><tr><th>Artikel</th><th>Kleur</th><th>Code</th><th class="r">Stock</th><th class="r">Huidige prijs</th><th class="r">Nieuwe prijs</th></tr></thead><tbody>
+   ${list.map(p=>`<tr><td>${esc(p.name)}</td><td>${esc(p.color)}</td><td>${esc(p.code)}</td><td class="r">${n(p.stock)}</td><td class="r">${eur.format(p.purchase_price)}</td>
+     <td class="r"><input class="cell" data-id="${p.id}" data-old="${p.purchase_price}" type="number" step="0.01" value="${p.purchase_price}" oninput="this.classList.toggle('changed',+this.value!==+this.dataset.old)"></td></tr>`).join('')}</tbody></table>`;
+}
+async function applyPct(){
+  const v=parseFloat($('#pct').value); if(!v) return toast('Geef een percentage, bv. 5 of -3',true);
+  if(!confirm(`Alle aankoopprijzen van "${grp().name}" aanpassen met ${v>0?'+':''}${v}%?`)) return;
+  await api('/api/prices',{body:{group_id:S.group,percent:v}}); toast('Prijzen aangepast'); await loadGroups(); vPrices();
+}
+async function savePrices(){
+  const u=[...document.querySelectorAll('input.cell.changed')].map(i=>({id:+i.dataset.id,price:+i.value}));
+  if(!u.length) return toast('Geen gewijzigde prijzen');
+  await api('/api/prices',{body:{updates:u}}); toast(`${u.length} prijs(zen) opgeslagen`); await loadGroups(); vPrices();
+}
+
+/* ------------- INVENTARIS ------------- */
+async function vCount(){
+  const g=grp();
+  $('#bar').innerHTML = `<h1>Inventaris tellen<small>${esc(g.name)}</small></h1>
+    <label class="chk"><input type="checkbox" ${S.instock?'checked':''} onchange="S.instock=this.checked;vCount()"> Alleen artikels met stock</label>
+    <span class="note">Telling op</span><input id="cd" type="date" class="btn" value="${today()}">
+    <button class="btn pri" onclick="saveCount()">Telling verwerken</button>`;
+  const list = await api(`/api/products?group=${S.group}&instock=${S.instock?1:0}`);
+  $('#view').innerHTML = `<div class="section note">Vul enkel in wat je geteld hebt. Wijkt het af van de stock in het programma, dan wordt het verschil als correctie geboekt. Lege vakjes blijven ongewijzigd.</div>
+   <table><thead><tr><th>Artikel</th><th>Kleur</th><th class="r">Volgens programma</th><th class="r">Geteld</th><th class="r">Verschil</th></tr></thead><tbody>
+   ${list.map(p=>`<tr><td>${esc(p.name)}</td><td>${esc(p.color)}</td><td class="r">${n(p.stock)}</td>
+     <td class="r"><input class="cell" data-id="${p.id}" data-old="${p.stock}" type="number" oninput="cdiff(this)"></td><td class="r" id="d${p.id}"></td></tr>`).join('')}</tbody></table>`;
+}
+function cdiff(i){ const d=i.value===''?null:(+i.value - +i.dataset.old); i.classList.toggle('changed',d!==null&&d!==0); $('#d'+i.dataset.id).innerHTML = d===null||d===0?'':(d>0?'+':'')+nf.format(d); }
+async function saveCount(){
+  const c=[...document.querySelectorAll('input.cell')].filter(i=>i.value!=='').map(i=>({id:+i.dataset.id,counted:+i.value}));
+  if(!c.length) return toast('Nog niets ingevuld');
+  const r=await api('/api/count',{body:{date:$('#cd').value,counts:c}}); toast(`${c.length} geteld, ${r.corrections} correctie(s) geboekt`); await loadGroups(); vCount();
+}
+
+/* ------------- LAGE STOCK ------------- */
+async function vLow(){
+  $('#bar').innerHTML = `<h1>Lage stock<small>alle productgroepen</small></h1>`;
+  const list = await api('/api/products?low=1');
+  $('#view').innerHTML = !list.length ? `<div class="empty">Niets onder het minimum. Stel een minimum in via een artikel → Bewerken → "Waarschuwen bij lage stock".</div>` :
+   `<table><thead><tr><th>Productgroep</th><th>Artikel</th><th>Kleur</th><th class="r">Stock</th><th class="r">Minimum</th><th class="r">Tekort</th><th></th></tr></thead><tbody>
+   ${list.map(p=>`<tr><td>${esc(p.group_name)}</td><td>${esc(p.name)}</td><td>${esc(p.color)}</td><td class="r">${n(p.stock)}</td><td class="r">${nf.format(p.min_stock)}</td><td class="r"><span class="pill low">${nf.format(p.min_stock-p.stock)}</span></td>
+     <td class="act"><button class="btn sm" onclick="S.list=[${JSON.stringify(p).replace(/"/g,'&quot;')}];book(${p.id},'in')">+ In</button></td></tr>`).join('')}</tbody></table>`;
+}
+
+/* ------------- INSTELLINGEN ------------- */
+async function vSettings(){
+  $('#bar').innerHTML = `<h1>Back-up &amp; instellingen</h1>`;
+  const s = await api('/api/settings');
+  $('#view').innerHTML = `
+   <div class="section"><h3>Updates</h3>
+     <p class="note">Je gebruikt versie <b>${esc(s.version)}</b>. Bij een update worden alleen de programmabestanden vervangen; je gegevens blijven staan en er wordt eerst een back-up gemaakt.</p>
+     <div id="updbox"></div>
+     <button class="btn" onclick="updCheck(true)">Zoeken naar updates</button>
+     ${s.has_previous?`<button class="btn" onclick="updRollback()">Terug naar vorige versie</button>`:''}</div>
+   <div class="section"><h3>Automatische back-up</h3>
+     <p class="note">Bij elke opstart, bij afsluiten en minstens één keer per dag. De laatste 30 back-ups en de eerste van elke maand worden bewaard. Kies best een map op een usb-schijf of NAS, of je OneDrive-map (alleen de back-ups gaan daarheen, de werkdatabase niet).</p>
+     <div class="row2"><div class="f"><label>Back-upmap</label><input id="sb" value="${esc(s.backup_dir)}"></div>
+     <div class="f"><label>Laatste back-up</label><input disabled value="${s.last_backup ? s.last_backup.replace('T',' ') : 'nog geen'}"></div></div>
+     <button class="btn" onclick="saveSet({backup_dir:$('#sb').value})">Map opslaan</button> <button class="btn pri" onclick="backupNow()">Nu een back-up maken</button></div>
+   <div class="section"><h3>Back-up terugzetten</h3>
+     <p class="note">Voor het terugzetten wordt eerst automatisch een back-up van de huidige toestand gemaakt.</p>
+     <table class="hist"><tbody>${s.backups.slice(0,12).map(b=>`<tr><td>${b.name}</td><td class="r note">${(b.size/1024).toFixed(0)} kB</td><td class="act"><button class="btn sm" onclick="restore('${b.name}')">Terugzetten</button></td></tr>`).join('')}</tbody></table></div>
+   <div class="section"><h3>Koppeling met onFact</h3>
+     <p class="note">Hiermee haalt het programma productgroepen, artikels en prijzen uit onFact (tabblad "Import uit onFact"). Het programma leest alleen, het verandert niets in onFact. Je vindt beide gegevens in onFact onder "Persoonlijke instellingen".</p>
+     <div class="row2"><div class="f"><label>Company UUID</label><input id="oc" value="${esc(s.onfact_company)}"></div>
+     <div class="f"><label>API-sleutel ${s.onfact_key_set?'(ingesteld)':''}</label><input id="ok" type="password" placeholder="${s.onfact_key_set?'••••••••':''}"></div></div>
+     <button class="btn" onclick="saveSet({onfact_company:$('#oc').value,onfact_key:$('#ok').value})">Opslaan</button> <button class="btn" onclick="ofTest()">Verbinding testen</button> <span id="ofr" class="note"></span></div>`;
+}
+async function saveSet(b){ await api('/api/settings',{body:b}); toast('Opgeslagen'); vSettings(); }
+async function backupNow(){ const r=await api('/api/backup',{body:{}}); toast('Back-up gemaakt: '+r.name); vSettings(); }
+async function restore(name){ if(!confirm('Back-up '+name+' terugzetten? Alle wijzigingen daarna gaan verloren (er wordt eerst nog een veiligheidskopie gemaakt).')) return; await api('/api/restore',{body:{name}}); toast('Back-up teruggezet'); await loadGroups(); vSettings(); }
+async function ofTest(){ $('#ofr').textContent='Bezig…'; try{ const r=await api('/api/onfact/test',{body:{}}); $('#ofr').textContent=`Verbonden: ${r.count} productgroepen in onFact (${r.groups.slice(0,5).map(g=>g.name).join(', ')}…)`; }catch(e){ $('#ofr').textContent=''; } }
+
+
+/* ------------- ONFACT IMPORT ------------- */
+const OF = {groups:null, preview:null, opts:{only_link_existing:true, update_prices:false, take_stock:false}};
+async function vOnfact(){
+  $('#bar').innerHTML = `<h1>Import uit onFact<small>alleen lezen, onFact wordt niet gewijzigd</small></h1>
+    <button class="btn" onclick="ofGroups()">${OF.groups?'Opnieuw ophalen':'Productgroepen ophalen'}</button>`;
+  if(OF.preview) return ofShowPreview();
+  if(!OF.groups){ $('#view').innerHTML = `<div class="section"><h3>Zo werkt het</h3><p class="note">1. Haal je productgroepen op uit onFact.<br>2. Kies welke groepen je wilt overnemen en bij welke groep in Stockbeheer ze horen.<br>3. Bekijk het voorbeeld: wat nieuw is, wat gekoppeld wordt en waar twijfel is.<br>4. Pas daarna wordt er iets geïmporteerd. Er wordt eerst automatisch een back-up gemaakt.</p><p class="note">Je stock en boekingen worden nooit aangepast. Een import mag je herhalen: er komen geen dubbele artikels bij.</p></div>`; return; }
+  const opt = (k,l,h)=>`<label class="chk" style="margin:4px 0"><input type="checkbox" ${OF.opts[k]?'checked':''} onchange="OF.opts.${k}=this.checked"> ${l}</label>${h?`<div class="note" style="margin:0 0 8px 24px">${h}</div>`:''}`;
+  $('#view').innerHTML = `<table><thead><tr><th style="width:30px"></th><th>Productgroep in onFact</th><th class="r">Artikels</th><th>Overnemen in Stockbeheer als</th></tr></thead><tbody>
+    ${OF.groups.map((g,i)=>`<tr><td><input type="checkbox" id="ofc${i}" ${g.sel?'checked':''} onchange="OF.groups[${i}].sel=this.checked"></td><td><label for="ofc${i}">${esc(g.name)}</label></td><td class="r">${nf.format(g.count)}</td>
+      <td><select onchange="OF.groups[${i}].local_id=this.value?+this.value:null" class="btn sm"><option value="">Nieuwe groep "${esc(g.name)}"</option>
+      ${S.groups.map(l=>`<option value="${l.id}" ${l.id===g.local_id?'selected':''}>${esc(l.name)} (${l.n} artikels)</option>`).join('')}</select></td></tr>`).join('')}
+    </tbody></table>
+    <div class="section">
+      ${opt('only_link_existing','Bij groepen die al artikels hebben: alleen koppelen, geen nieuwe artikels toevoegen','Aanbevolen voor je groepen uit Excel. Zo komen er geen dubbels als de namen in onFact anders geschreven zijn.')}
+      ${opt('update_prices','Aankoopprijzen van gekoppelde artikels overschrijven met die uit onFact','Uit = je huidige aankoopprijzen (zoals in je Excel) blijven staan.')}
+      ${opt('take_stock','Voor nieuwe artikels de stock uit onFact overnemen','Alleen voor artikels waarvoor onFact de stock bijhoudt. Uit = nieuwe artikels starten op 0.')}
+      <button class="btn pri" style="margin-top:8px" onclick="ofPreview()">Voorbeeld bekijken</button> <span class="note" id="ofbusy"></span></div>`;
+}
+async function ofGroups(){
+  OF.preview=null; $('#view').innerHTML='<div class="empty">Productgroepen ophalen uit onFact…</div>';
+  try{ OF.groups = (await api('/api/onfact/groups',{body:{}})).map(g=>({...g, sel:!!g.local_id})); }catch(e){ OF.groups=null; }
+  vOnfact();
+}
+async function ofPreview(){
+  const sel = OF.groups.filter(g=>g.sel).map(g=>({onfact_id:g.id, name:g.name, local_id:g.local_id}));
+  if(!sel.length) return toast('Vink minstens één productgroep aan',true);
+  const n = OF.groups.filter(g=>g.sel).reduce((a,g)=>a+g.count,0);
+  $('#ofbusy').textContent = `Artikels ophalen uit onFact (${nf.format(n)})… ${n>1000?'dit kan een minuut duren':''}`;
+  try{ OF.preview = await api('/api/onfact/preview',{body:{selections:sel, opts:OF.opts}}); }catch(e){ $('#ofbusy').textContent=''; return; }
+  vOnfact();
+}
+function ofShowPreview(){
+  const P=OF.preview; const cnt=(g,op)=>g.ops.filter(o=>o.op===op).length;
+  const tot = op=>P.groups.reduce((a,g)=>a+cnt(g,op),0);
+  $('#bar').innerHTML = `<h1>Voorbeeld import<small>nog niets gewijzigd</small></h1>
+    <button class="btn" onclick="OF.preview=null;vOnfact()">Terug</button><button class="btn pri" onclick="ofImport()">Importeren</button>`;
+  $('#stats').innerHTML = `<div class="stat"><div>Nieuwe artikels</div><b>${nf.format(tot('nieuw'))}</b></div><div class="stat"><div>Gekoppeld aan bestaand</div><b>${nf.format(tot('koppel'))}</b></div>
+    <div class="stat"><div>Twijfel (niet geïmporteerd)</div><b>${nf.format(tot('twijfel'))}</b></div><div class="stat"><div>Overgeslagen</div><b>${nf.format(tot('overgeslagen'))}</b></div>`;
+  const lim=(arr,f,n=60)=>arr.slice(0,n).map(f).join('')+(arr.length>n?`<tr><td colspan=4 class="note">… en nog ${nf.format(arr.length-n)}</td></tr>`:'');
+  $('#view').innerHTML = P.groups.map(g=>{
+    const k=g.ops.filter(o=>o.op==='koppel'), nw=g.ops.filter(o=>o.op==='nieuw'), tw=g.ops.filter(o=>o.op==='twijfel'), sk=g.ops.filter(o=>o.op==='overgeslagen');
+    return `<div class="section"><h3>${esc(g.name)} <span class="note">→ ${g.local_id?esc((S.groups.find(x=>x.id==g.local_id)||{}).name):'nieuwe groep'}</span></h3>
+     <p class="note">${nw.length} nieuw · ${k.length} gekoppeld · ${tw.length} twijfel · ${sk.length} overgeslagen${g.only_local.length?` · ${g.only_local.length} alleen in Stockbeheer`:''}</p>
+     ${k.length?`<details><summary>Gekoppeld aan bestaande artikels (${k.length})</summary><table class="hist"><thead><tr><th>onFact</th><th>Stockbeheer</th><th>Hoe</th><th>Wijzigt</th></tr></thead><tbody>
+       ${lim(k,o=>`<tr><td>${esc(o.name)}</td><td>${esc(o.local)}</td><td>${o.how}</td><td class="note">${[o.changes.code?'code '+esc(o.changes.code):'',o.changes.ean?'barcode':'',o.changes.purchase_price!==undefined?`prijs ${eur.format(o.old_pp||0)} → ${eur.format(o.changes.purchase_price)}`:''].filter(Boolean).join(', ')}</td></tr>`,200)}</tbody></table></details>`:''}
+     ${nw.length?`<details><summary>Nieuwe artikels (${nw.length})</summary><table class="hist"><thead><tr><th>Naam</th><th>Code</th><th class="r">Aankoopprijs</th><th class="r">Stock onFact</th></tr></thead><tbody>
+       ${lim(nw,o=>`<tr><td>${esc(o.name)}</td><td>${esc(o.number)}</td><td class="r">${eur.format(o.pp)}</td><td class="r">${o.track?nf.format(o.stock):'–'}</td></tr>`)}</tbody></table></details>`:''}
+     ${tw.length?`<details open><summary>Twijfel: niet geïmporteerd (${tw.length})</summary><p class="note">Deze onFact-artikels lijken op meer dan één artikel in Stockbeheer. Wil je ze koppelen: vul bij het juiste artikel in Stockbeheer de onFact-code in (Bewerken → Code) en importeer opnieuw.</p><table class="hist"><thead><tr><th>onFact</th><th>Code</th><th>Lijkt op</th></tr></thead><tbody>
+       ${lim(tw,o=>`<tr><td>${esc(o.name)}</td><td>${esc(o.number)}</td><td class="note">${o.candidates.map(esc).join(' / ')}</td></tr>`,200)}</tbody></table></details>`:''}
+     ${sk.length?`<details><summary>Overgeslagen: niet gevonden in Stockbeheer (${sk.length})</summary><p class="note">Niet toegevoegd omdat deze groep al artikels heeft (zie optie "alleen koppelen"). Koppelen kan door de onFact-code in te vullen bij het juiste artikel.</p><table class="hist"><tbody>
+       ${lim(sk,o=>`<tr><td>${esc(o.name)}</td><td>${esc(o.number)}</td></tr>`)}</tbody></table></details>`:''}
+     ${g.only_local.length?`<details><summary>Alleen in Stockbeheer, niet gevonden in onFact (${g.only_local.length})</summary><table class="hist"><tbody>${lim(g.only_local,x=>`<tr><td>${esc(x)}</td></tr>`)}</tbody></table></details>`:''}
+    </div>`;}).join('');
+}
+async function ofImport(){
+  if(!confirm('Importeren zoals in het voorbeeld? Er wordt eerst een back-up gemaakt.')) return;
+  const r = await api('/api/onfact/import',{body:{token:OF.preview.token}});
+  OF.preview=null; OF.groups=null;
+  toast(`Klaar: ${r.nieuw} nieuw, ${r.gekoppeld} gekoppeld${r.groepen?`, ${r.groepen} nieuwe groep(en)`:''}`);
+  await loadGroups(); vOnfact();
+}
+
+
+/* ------------- UPDATES ------------- */
+async function updCheck(manual){
+  let r; try{ r = await api('/api/update'); }catch(e){ return; }
+  const box = $('#updbox');
+  if(r.available){
+    const html = `<div class="warnbox" style="margin:0 0 10px;background:var(--accent-soft);color:var(--ink)"><b>Nieuwe versie ${esc(r.latest)} beschikbaar.</b> ${esc(r.notes||'')}
+      <div style="margin-top:8px"><button class="btn pri" onclick="updInstall('${esc(r.latest)}')">Nu installeren</button></div></div>`;
+    if(box) box.innerHTML = html;
+    else if(!manual) $('#warn').innerHTML = `<div class="warnbox" style="margin-top:14px;background:var(--accent-soft);color:var(--ink)">Nieuwe versie ${esc(r.latest)} van Stockbeheer beschikbaar. <a href="#" onclick="openSettings();return false">Bekijken</a></div>`;
+  } else if(manual && box){
+    box.innerHTML = `<p class="note">${r.disabled?'Automatische updates zijn niet ingesteld.':(r.error?esc(r.error):'Je hebt de nieuwste versie.')}</p>`;
+  }
+}
+function openSettings(){ S.view='settings'; document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.v==='settings')); render(); }
+async function waitRestart(msg){
+  document.body.innerHTML = `<div style="margin:auto;text-align:center;color:#6b7370"><h2>${msg}</h2><p>Stockbeheer herstart. Even geduld…</p></div>`;
+  await new Promise(r=>setTimeout(r,2500));
+  for(let i=0;i<60;i++){ try{ const r=await fetch('/api/groups'); if(r.ok){ location.reload(); return; } }catch(e){} await new Promise(r=>setTimeout(r,1000)); }
+  document.body.innerHTML = `<div style="margin:auto;text-align:center;color:#6b7370"><h2>Herstarten lukt niet vanzelf</h2><p>Sluit dit venster en start opnieuw met start.bat.</p></div>`;
+}
+async function updInstall(v){
+  if(!confirm(`Versie ${v} installeren? Er wordt eerst een back-up gemaakt en het programma herstart.`)) return;
+  try{ await api('/api/update/install',{body:{}}); }catch(e){ return; }
+  waitRestart('Update geïnstalleerd');
+}
+async function updRollback(){
+  if(!confirm('Terug naar de vorige versie van het programma? Je gegevens blijven staan.')) return;
+  try{ await api('/api/update/rollback',{body:{}}); }catch(e){ return; }
+  waitRestart('Vorige versie teruggezet');
+}
+
+async function checkBackup(){
+  try{ const s=await api('/api/settings'); if(!s.last_backup) return;
+    const days=(Date.now()-new Date(s.last_backup))/864e5;
+    if(days>3) $('#warn').innerHTML=`<div class="warnbox" style="margin-top:14px">Laatste geslaagde back-up is ${Math.floor(days)} dagen oud. Controleer de back-upmap bij Instellingen.</div>`;
+  }catch(e){}
+}
+
+async function quitApp(){ if(!confirm('Stockbeheer afsluiten? Er wordt eerst een back-up gemaakt.')) return; await api('/api/quit',{body:{}}); document.body.innerHTML='<div style="margin:auto;text-align:center;color:#6b7370"><h2>Stockbeheer is afgesloten</h2><p>Je mag dit venster sluiten.</p></div>'; }
+loadGroups().then(render).then(()=>setTimeout(()=>updCheck(false),1500));
+</script>
+</body>
+</html>

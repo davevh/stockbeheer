@@ -103,6 +103,22 @@ input.cell.changed{border-color:var(--accent);background:var(--accent-soft)}
 .section:last-child{border-bottom:0}
 .section h3{margin:0 0 6px;font-size:15px}
 details{margin-top:8px}summary{cursor:pointer;font-weight:500;padding:4px 0}
+
+.dgrid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.dcard{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
+.dcard.wide{grid-column:1/-1}
+.dcard h3{margin:0;font-size:15px}
+.dcard .sub2{color:var(--muted);font-size:12px;margin:2px 0 10px}
+.dcard svg{width:100%;height:auto;display:block;overflow:visible}
+.dcard svg text{font-family:inherit;fill:var(--muted);font-size:11px}
+.dcard svg text.lbl{fill:var(--ink);font-size:12px}
+.dcard svg text.val{fill:var(--ink);font-size:11.5px;font-variant-numeric:tabular-nums}
+.legend{display:flex;gap:14px;font-size:12px;color:var(--muted);margin-bottom:6px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+#vtip{position:fixed;pointer-events:none;background:#1f2b28;color:#fff;font-size:12px;padding:7px 10px;border-radius:7px;line-height:1.45;opacity:0;transition:opacity .1s;z-index:30;white-space:nowrap}
+.hit{fill:transparent;cursor:default}
+.hit:hover + .mk, .mk:hover{opacity:.85}
+@media (max-width:1100px){.dgrid{grid-template-columns:1fr}}
 .warnbox{background:var(--warn-soft);color:var(--warn);padding:10px 14px;border-radius:8px;margin:0 24px 12px}
 </style>
 </head>
@@ -115,6 +131,7 @@ details{margin-top:8px}summary{cursor:pointer;font-weight:500;padding:4px 0}
 </aside>
 <main>
   <nav id="tabs">
+    <button data-v="dash">Dashboard</button>
     <button data-v="stock" class="on">Stock</button>
     <button data-v="quarter">Kwartaaloverzicht</button>
     <button data-v="prices">Prijzen</button>
@@ -131,6 +148,7 @@ details{margin-top:8px}summary{cursor:pointer;font-weight:500;padding:4px 0}
 
 <div class="ov" id="ov"><div class="modal" id="modal"></div></div>
 <div class="toast" id="toast"></div>
+<div id="vtip"></div>
 
 <script>
 const S = {view:'stock', group:null, groups:[], instock:true, q:'', year:new Date().getFullYear()};
@@ -166,9 +184,11 @@ async function loadGroups(){
 function pickGroup(id){ S.group=id; S.q=''; loadGroups(); render(); }
 const grp = () => S.groups.find(g=>g.id===S.group) || {};
 
+document.querySelector('.content').addEventListener('scroll',()=>{ const v=$('#vtip'); if(v) v.style.opacity=0; });
 async function render(){
-  $('#stats').innerHTML=''; $('#warn').innerHTML='';
-  ({stock:vStock, quarter:vQuarter, prices:vPrices, count:vCount, low:vLow, onfact:vOnfact, settings:vSettings})[S.view]();
+  $('#vtip').style.opacity=0;
+  $('#stats').innerHTML=''; $('#warn').innerHTML=''; $('#view').style.background=''; $('#view').style.border='';
+  ({dash:vDash, stock:vStock, quarter:vQuarter, prices:vPrices, count:vCount, low:vLow, onfact:vOnfact, settings:vSettings})[S.view]();
   checkBackup();
 }
 
@@ -486,6 +506,83 @@ function pickLogo(input){
 }
 async function saveBrandName(){ await api('/api/branding',{body:{name:$('#bn2').value}}); toast('Opgeslagen'); await loadBrand(); vSettings(); }
 async function resetLogo(){ await api('/api/branding',{body:{reset:true}}); toast('Standaardlogo teruggezet'); await loadBrand(); vSettings(); }
+
+
+/* ------------- DASHBOARD ------------- */
+const C_IN='#257de0', C_OUT='#f47230', GRID='#ecebe6';
+const eurc = new Intl.NumberFormat('nl-BE',{style:'currency',currency:'EUR',notation:'compact',maximumFractionDigits:1});
+function niceMax(v){ if(v<=0) return 1; const p=Math.pow(10,Math.floor(Math.log10(v))); for(const m of [1,2,2.5,5,10]) if(m*p>=v) return m*p; return 10*p; }
+function barH(x,y,w,h){ if(w<=0) return ''; const r=Math.min(4,w); return `M${x},${y}h${w-r}a${r},${r} 0 0 1 ${r},${r}v${h-2*r}a${r},${r} 0 0 1 ${-r},${r}h${-(w-r)}z`; }
+function barV(x,y,w,h){ if(h<=0) return ''; const r=Math.min(4,h); return `M${x},${y+h}v${-(h-r)}a${r},${r} 0 0 1 ${r},${-r}h${w-2*r}a${r},${r} 0 0 1 ${r},${r}v${h-r}z`; }
+function tipOn(el){
+  el.addEventListener('mousemove',e=>{ const t=e.target.closest('[data-tip]'); const v=$('#vtip');
+    if(!t){ v.style.opacity=0; return; } v.innerHTML=t.dataset.tip; v.style.opacity=1;
+    const w=v.offsetWidth; v.style.left=Math.min(e.clientX+14, innerWidth-w-10)+'px'; v.style.top=(e.clientY+14)+'px'; });
+  el.addEventListener('mouseleave',()=>$('#vtip').style.opacity=0);
+}
+function hbars(data, fmt, color){
+  const W=560, rowH=30, lw=170, vw=80, H=data.length*rowH, max=niceMax(Math.max(...data.map(d=>d.v),0)), pw=W-lw-vw;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img">${data.map((d,i)=>{ const y=i*rowH, w=pw*d.v/max;
+    return `<g data-tip="${esc(d.tip||d.l)}<br><b>${fmt(d.v)}</b>"><rect class="hit" x="0" y="${y}" width="${W}" height="${rowH}"/>
+      <text class="lbl" x="${lw-10}" y="${y+rowH/2+4}" text-anchor="end">${esc(d.l.length>24?d.l.slice(0,23)+'…':d.l)}</text>
+      <path d="${barH(lw,y+(rowH-16)/2,Math.max(w,1),16)}" fill="${color}"/>
+      <text class="val" x="${lw+w+6}" y="${y+rowH/2+4}">${fmt(d.v)}</text></g>`; }).join('')}</svg>`;
+}
+function flowChart(flow){
+  const W=560,H=230,L=44,B=24,T=8, pw=W-L-8, ph=H-B-T, max=niceMax(Math.max(...flow.flatMap(f=>[f.in,f.out]),0));
+  const band=pw/flow.length, bw=Math.min(20,(band-14)/2);
+  const ticks=[0,.25,.5,.75,1].map(f=>f*max);
+  return `<svg viewBox="0 0 ${W} ${H}" role="img">
+    ${ticks.map(t=>{const y=T+ph-ph*t/max; return `<line x1="${L}" x2="${W-8}" y1="${y}" y2="${y}" stroke="${GRID}"/><text x="${L-6}" y="${y+4}" text-anchor="end">${nf.format(t)}</text>`;}).join('')}
+    ${flow.map((f,i)=>{ const cx=L+band*i+band/2, hi=ph*f.in/max, ho=ph*f.out/max;
+      return `<g data-tip="<b>${f.label}</b><br><i style='color:${C_IN}'>■</i> In: ${nf.format(f.in)} stuks<br><i style='color:${C_OUT}'>■</i> Uit: ${nf.format(f.out)} stuks">
+        <rect class="hit" x="${cx-band/2}" y="${T}" width="${band}" height="${ph+B}"/>
+        <path d="${barV(cx-bw-1,T+ph-hi,bw,hi)}" fill="${C_IN}"/><path d="${barV(cx+1,T+ph-ho,bw,ho)}" fill="${C_OUT}"/>
+        <text x="${cx}" y="${H-6}" text-anchor="middle">${f.label}</text></g>`; }).join('')}
+  </svg>`;
+}
+function trendChart(tr){
+  const W=560,H=230,L=58,B=24,T=14, pw=W-L-30, ph=H-B-T, max=niceMax(Math.max(...tr.map(t=>t.value),0));
+  const x=i=>L+(tr.length<2?pw/2:pw*i/(tr.length-1)), y=v=>T+ph-ph*v/max;
+  const pts=tr.map((t,i)=>`${x(i)},${y(t.value)}`).join(' ');
+  const last=tr[tr.length-1];
+  return `<svg viewBox="0 0 ${W} ${H}" role="img">
+    ${[0,.25,.5,.75,1].map(f=>`<line x1="${L}" x2="${W-30}" y1="${y(f*max)}" y2="${y(f*max)}" stroke="${GRID}"/><text x="${L-6}" y="${y(f*max)+4}" text-anchor="end">${eurc.format(f*max)}</text>`).join('')}
+    <polygon points="${x(0)},${y(0)} ${pts} ${x(tr.length-1)},${y(0)}" fill="${C_IN}" opacity=".1"/>
+    <polyline points="${pts}" fill="none" stroke="${C_IN}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    ${tr.map((t,i)=>`<g data-tip="Einde ${t.label}<br><b>${eur.format(t.value)}</b>"><rect class="hit" x="${x(i)-pw/tr.length/2}" y="${T}" width="${pw/Math.max(tr.length,1)}" height="${ph+B}"/>
+      <circle cx="${x(i)}" cy="${y(t.value)}" r="4" fill="${C_IN}" stroke="#fff" stroke-width="2"/>
+      <text x="${x(i)}" y="${H-6}" text-anchor="middle">${t.label}</text></g>`).join('')}
+    <text class="val" x="${x(tr.length-1)}" y="${y(last.value)-10}" text-anchor="end">${eurc.format(last.value)}</text>
+  </svg>`;
+}
+async function vDash(){
+  $('#bar').innerHTML = `<h1>Dashboard</h1>
+    <select class="btn" onchange="S.dgroup=this.value;vDash()"><option value="">Alle productgroepen</option>${S.groups.map(g=>`<option value="${g.id}" ${String(g.id)===String(S.dgroup||'')?'selected':''}>${esc(g.name)}</option>`).join('')}</select>`;
+  const d = await api('/api/dashboard'+(S.dgroup?`?group=${S.dgroup}`:''));
+  const k=d.kpi;
+  $('#stats').innerHTML = `<div class="stat"><div>Stockwaarde</div><b>${eur.format(k.value)}</b></div>
+    <div class="stat"><div>Artikels op stock</div><b>${nf.format(k.in_stock)} <span class="note" style="font-weight:400">/ ${nf.format(k.articles)}</span></b></div>
+    <div class="stat"><div>${k.q_label}: in / uit</div><b>+${nf.format(k.q_in)} / −${nf.format(k.q_out)}</b></div>
+    <div class="stat"><div>Onder minimum</div><b>${nf.format(k.low)}</b></div>
+    <div class="stat"><div>Slapende stock (6 mnd)</div><b>${eur.format(k.sleep_value)}</b></div>`;
+  const firstQ = d.flow.findIndex(f=>f.in||f.out); const flow = firstQ<0?[]:d.flow.slice(firstQ);
+  const firstT = d.trend.findIndex(t=>t.value); const trend = firstT<0?[]:d.trend.slice(firstT);
+  const groupsCard = !S.dgroup ? `<div class="dcard"><h3>Stockwaarde per productgroep</h3><div class="sub2">aan aankoopprijs</div>${d.by_group.length?hbars(d.by_group.map(g=>({l:g.name,v:g.value})), v=>eurc.format(v), C_IN):'<p class="note">Geen gegevens</p>'}</div>` : '';
+  $('#view').innerHTML = `<div class="dgrid">
+    <div class="dcard ${S.dgroup?'':''}"><h3>In en uit per kwartaal</h3><div class="sub2">aantal stuks</div>
+      <div class="legend"><span><i style="background:${C_IN}"></i>In</span><span><i style="background:${C_OUT}"></i>Uit</span></div>${flow.length?flowChart(flow):'<p class="note">Nog geen boekingen</p>'}</div>
+    <div class="dcard"><h3>Evolutie stockwaarde</h3><div class="sub2">einde van elk kwartaal, aan de huidige aankoopprijzen</div>${trend.length?trendChart(trend):'<p class="note">Nog geen gegevens</p>'}</div>
+    ${groupsCard}
+    <div class="dcard ${S.dgroup?'':''}"><h3>Meest verkocht</h3><div class="sub2">top 10 uitgaand, laatste 12 maanden (stuks)</div>${d.top_out.length?hbars(d.top_out.map(t=>({l:t.name,v:t.qty,tip:`${t.name}<br>${t.group}`})), v=>nf.format(v), C_OUT):'<p class="note">Nog geen uitgaande boekingen</p>'}</div>
+    <div class="dcard wide"><h3>Slapende stock</h3><div class="sub2">op stock, maar al 6 maanden of langer niets uitgegaan · hoogste waarde eerst · ${nf.format(k.sleep_n)} artikels samen ${eur.format(k.sleep_value)}</div>
+      ${d.sleeping.length?`<table class="hist"><thead><tr><th>Artikel</th><th>Productgroep</th><th class="r">Stock</th><th class="r">Waarde</th><th>Laatst uitgegaan</th></tr></thead><tbody>
+      ${d.sleeping.map(r=>`<tr><td>${esc(r.name)}</td><td>${esc(r.group)}</td><td class="r">${nf.format(r.stock)}</td><td class="r">${eur.format(r.value)}</td><td>${r.last_out?r.last_out:'<span class="note">nog nooit</span>'}</td></tr>`).join('')}</tbody></table>
+      <p class="note" style="margin:8px 0 0">Data uit de Excel-bestanden kennen alleen het kwartaal, niet de exacte dag.</p>`:'<p class="note">Geen slapende stock.</p>'}</div>
+  </div>`;
+  $('#view').style.background='transparent'; $('#view').style.border='0';
+  if(!$('#view')._tip){ tipOn($('#view')); $('#view')._tip=1; }
+}
 
 async function checkBackup(){
   try{ const s=await api('/api/settings'); if(!s.last_backup) return;

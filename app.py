@@ -10,7 +10,7 @@ import csv, hashlib, io, json, os, shutil, subprocess, sys, socket, sqlite3, thr
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.4.1"
+VERSION = "1.5.0"
 # Waar het programma naar updates kijkt (GitHub). Leeg = geen automatische updates.
 UPDATE_MANIFEST = os.environ.get("UPDATE_MANIFEST", "https://raw.githubusercontent.com/davevh/stockbeheer/main/update.json")
 UPDATE_FILES = ("app.py", "start.bat", "static/index.html")  # alleen deze bestanden mag een update vervangen
@@ -388,6 +388,71 @@ def to_csv(header, data):
     return buf.getvalue().encode("utf-8")
 
 
+# ---------------------------------------------------------------- dashboard
+def quarter_of(d):
+    return d.year, (d.month - 1) // 3 + 1
+
+
+def dashboard(db, group_id=None):
+    today = date.today()
+    prods = products(db, group_id)
+    pid_ok = {p["id"] for p in prods}
+    price = {p["id"]: p["purchase_price"] or 0 for p in prods}
+    mv = [m for m in rows(db.execute("SELECT product_id, date, qty, kind FROM movements ORDER BY date"))
+          if m["product_id"] in pid_ok]
+    # laatste 8 kwartalen
+    y, q = quarter_of(today)
+    quarters = []
+    for _ in range(8):
+        quarters.insert(0, (y, q))
+        y, q = (y, q - 1) if q > 1 else (y - 1, 4)
+    def qstart(y, q): return f"{y}-{(q-1)*3+1:02d}-01"
+    def qend(y, q): return f"{y}-{q*3+1:02d}-01" if q < 4 else f"{y+1}-01-01"
+    flow, trend = [], []
+    for (y, q) in quarters:
+        lo, hi = qstart(y, q), qend(y, q)
+        inside = [m for m in mv if lo <= m["date"] < hi]
+        flow.append({"label": f"K{q} {y}", "in": sum(m["qty"] for m in inside if m["kind"] == "in"),
+                     "out": -sum(m["qty"] for m in inside if m["kind"] == "out")})
+        stock = {}
+        for m in mv:
+            if m["date"] < hi:
+                stock[m["product_id"]] = stock.get(m["product_id"], 0) + m["qty"]
+        trend.append({"label": f"K{q} {y}", "value": round(sum(v * price[k] for k, v in stock.items()), 2)})
+    first_mv = mv[0]["date"] if mv else None
+    # top 10 uitgaand laatste 12 maanden
+    since = f"{today.year - 1}-{today.month:02d}-{today.day:02d}"
+    outs = {}
+    for m in mv:
+        if m["kind"] == "out" and m["date"] >= since:
+            outs[m["product_id"]] = outs.get(m["product_id"], 0) - m["qty"]
+    byid = {p["id"]: p for p in prods}
+    top = sorted(outs.items(), key=lambda kv: -kv[1])[:10]
+    top = [{"name": f"{byid[k]['name']} {byid[k]['color']}".strip(), "group": byid[k]["group_name"], "qty": v} for k, v in top]
+    # slapende stock: op stock, geen uitgaande beweging in 180 dagen
+    last_out = {}
+    for m in mv:
+        if m["kind"] == "out":
+            last_out[m["product_id"]] = m["date"]
+    cutoff = date.fromordinal(today.toordinal() - 180).isoformat()
+    sleep = [p for p in prods if p["stock"] > 0 and last_out.get(p["id"], "") < cutoff]
+    sleep.sort(key=lambda p: -p["stock"] * (p["purchase_price"] or 0))
+    sleeping = [{"name": f"{p['name']} {p['color']}".strip(), "group": p["group_name"], "stock": p["stock"],
+                 "value": round(p["stock"] * (p["purchase_price"] or 0), 2), "last_out": last_out.get(p["id"])} for p in sleep[:10]]
+    gl = [g for g in groups(db) if not group_id or g["id"] == int(group_id)]
+    cy, cq = quarter_of(today)
+    cur = next(f for f in flow if f["label"] == f"K{cq} {cy}")
+    return {
+        "kpi": {"value": round(sum(p["stock"] * (p["purchase_price"] or 0) for p in prods), 2),
+                "in_stock": sum(1 for p in prods if p["stock"] > 0), "articles": len(prods),
+                "low": sum(1 for p in prods if p["min_active"] and p["stock"] <= p["min_stock"]),
+                "q_label": cur["label"], "q_in": cur["in"], "q_out": cur["out"],
+                "sleep_value": round(sum(p["stock"] * (p["purchase_price"] or 0) for p in sleep), 2), "sleep_n": len(sleep)},
+        "by_group": sorted([{"name": g["name"], "value": round(g["value"], 2)} for g in gl], key=lambda g: -g["value"]),
+        "flow": flow, "trend": trend, "first": first_mv, "top_out": top, "sleeping": sleeping,
+    }
+
+
 # ---------------------------------------------------------------- updates
 def vtuple(v):
     return tuple(int(x) for x in str(v).lstrip("v").split(".") if x.isdigit())
@@ -630,6 +695,8 @@ class Handler(BaseHTTPRequestHandler):
         if m == "POST" and path == "/api/restore":
             restore_backup(db, self.body()["name"])
             return {"ok": True}
+        if m == "GET" and path == "/api/dashboard":
+            return dashboard(db, g)
         if m == "GET" and path == "/api/branding":
             return {"name": get_setting(db, "company_name", "Luyten Import"), "logo": get_setting(db, "logo", "")}
         if m == "POST" and path == "/api/branding":

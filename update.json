@@ -1,6 +1,6 @@
 {
-  "version": "1.4.1",
-  "notes": "Herstarten na een update werkt nu ook op Mac",
-  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.4.1.zip",
-  "sha256": "edb282479dbd462c61a6004c2c1a3961f81c5459033e4c0a09e99578b261d41a"
+  "version": "1.5.0",
+  "notes": "Nieuw tabblad Dashboard: stockwaarde, in/uit per kwartaal, meest verkocht en slapende stock",
+  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.5.0.zip",
+  "sha256": "e54ffffc09b487a5a42b2306dca34137c920c1e88ce4a33c987bb3f2eed088da"
 }

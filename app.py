@@ -10,7 +10,7 @@ import csv, hashlib, io, json, os, shutil, subprocess, sys, socket, sqlite3, thr
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 # Waar het programma naar updates kijkt (GitHub). Leeg = geen automatische updates.
 UPDATE_MANIFEST = os.environ.get("UPDATE_MANIFEST", "https://raw.githubusercontent.com/davevh/stockbeheer/main/update.json")
 UPDATE_FILES = ("app.py", "start.bat", "static/index.html")  # alleen deze bestanden mag een update vervangen
@@ -624,6 +624,24 @@ class Handler(BaseHTTPRequestHandler):
             return {"name": make_backup(db, "manueel")}
         if m == "POST" and path == "/api/restore":
             restore_backup(db, self.body()["name"])
+            return {"ok": True}
+        if m == "GET" and path == "/api/branding":
+            return {"name": get_setting(db, "company_name", "Luyten Import"), "logo": get_setting(db, "logo", "")}
+        if m == "POST" and path == "/api/branding":
+            b = self.body()
+            if b.get("reset"):
+                db.execute("DELETE FROM settings WHERE key='logo'")
+            if b.get("logo"):
+                logo = b["logo"]
+                ok = logo.split(";")[0] in ("data:image/png", "data:image/jpeg", "data:image/gif", "data:image/webp", "data:image/svg+xml")
+                if not ok or ";base64," not in logo:
+                    raise RuntimeError("Kies een afbeelding (PNG, JPG, GIF, WEBP of SVG)")
+                if len(logo) > 1_500_000:
+                    raise RuntimeError("Het logo is te groot (max. 1 MB)")
+                db.execute("INSERT OR REPLACE INTO settings VALUES('logo',?)", (logo,))
+            if "name" in b:
+                db.execute("INSERT OR REPLACE INTO settings VALUES('company_name',?)", ((b["name"] or "").strip()[:60],))
+            db.commit()
             return {"ok": True}
         if m == "GET" and path == "/api/update":
             return check_update()

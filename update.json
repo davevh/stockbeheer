@@ -1,1 +1,6 @@
-{"version": "1.3.0", "notes": "", "url": "", "sha256": ""}
+{
+  "version": "1.3.0",
+  "notes": "Eerste versie met automatische updates, import uit onFact en barcodes",
+  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.3.0.zip",
+  "sha256": "28c1fbcbc351e65e7059315eced3669560d15a9e1ebf6c7d4383e6a2fdaefcaa"
+}

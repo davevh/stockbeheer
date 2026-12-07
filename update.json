@@ -1,6 +1,6 @@
 {
-  "version": "1.4.0",
-  "notes": "Logo linksboven, zelf aan te passen bij Back-up & instellingen",
-  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.4.0.zip",
-  "sha256": "84d051a539738bc61885fd5f9a5610ed608b5aa0da1a874f04ecb64c65902677"
+  "version": "1.4.1",
+  "notes": "Herstarten na een update werkt nu ook op Mac",
+  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.4.1.zip",
+  "sha256": "edb282479dbd462c61a6004c2c1a3961f81c5459033e4c0a09e99578b261d41a"
 }

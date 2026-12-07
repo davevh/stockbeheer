@@ -10,7 +10,7 @@ import csv, hashlib, io, json, os, shutil, subprocess, sys, socket, sqlite3, thr
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 # Waar het programma naar updates kijkt (GitHub). Leeg = geen automatische updates.
 UPDATE_MANIFEST = os.environ.get("UPDATE_MANIFEST", "https://raw.githubusercontent.com/davevh/stockbeheer/main/update.json")
 UPDATE_FILES = ("app.py", "start.bat", "static/index.html")  # alleen deze bestanden mag een update vervangen
@@ -459,8 +459,13 @@ def restart(server):
         server.shutdown()
         server.server_close()
         env = dict(os.environ, NO_BROWSER="1")
-        flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
-        subprocess.Popen([sys.executable, os.path.join(BASE, "app.py")], cwd=BASE, env=env, creationflags=flags)
+        if os.name == "nt":  # Windows: nieuwe versie in een eigen venster
+            subprocess.Popen([sys.executable, os.path.join(BASE, "app.py")], cwd=BASE, env=env,
+                             creationflags=subprocess.CREATE_NEW_CONSOLE)
+        else:  # Mac/Linux: los van het Terminal-venster, anders sluit macOS ze mee af
+            log = open(os.path.join(HOME, "stockbeheer.log"), "a")
+            subprocess.Popen([sys.executable, os.path.join(BASE, "app.py")], cwd=BASE, env=env,
+                             start_new_session=True, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
         os._exit(0)
     threading.Thread(target=go, daemon=True).start()
 

@@ -12,5 +12,5 @@ Nieuwe versie publiceren:
 
     python publiceer.py 1.3.1 "Wat er nieuw is"
 
-Dat zet het versienummer, maakt `stockbeheer-update.zip`, maakt een GitHub-release
-met die zip en zet daarna `update.json` (met SHA-256-controle) op main.
+Dat zet het versienummer, maakt `updates/stockbeheer-<versie>.zip`
+en zet `update.json` (met SHA-256-controle) op main.

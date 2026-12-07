@@ -10,7 +10,7 @@ import csv, hashlib, io, json, os, shutil, subprocess, sys, socket, sqlite3, thr
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 # Waar het programma naar updates kijkt (GitHub). Leeg = geen automatische updates.
 UPDATE_MANIFEST = os.environ.get("UPDATE_MANIFEST", "https://raw.githubusercontent.com/davevh/stockbeheer/main/update.json")
 UPDATE_FILES = ("app.py", "start.bat", "static/index.html")  # alleen deze bestanden mag een update vervangen
@@ -697,6 +697,13 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True}
         if m == "GET" and path == "/api/dashboard":
             return dashboard(db, g)
+        if m == "GET" and path == "/api/tabs":
+            return json.loads(get_setting(db, "tab_order", "[]") or "[]")
+        if m == "POST" and path == "/api/tabs":
+            order = [str(x) for x in self.body().get("order", [])][:20]
+            db.execute("INSERT OR REPLACE INTO settings VALUES('tab_order',?)", (json.dumps(order),))
+            db.commit()
+            return {"ok": True}
         if m == "GET" and path == "/api/branding":
             return {"name": get_setting(db, "company_name", "Luyten Import"), "logo": get_setting(db, "logo", "")}
         if m == "POST" and path == "/api/branding":

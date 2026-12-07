@@ -1,6 +1,6 @@
 {
-  "version": "1.5.0",
-  "notes": "Nieuw tabblad Dashboard: stockwaarde, in/uit per kwartaal, meest verkocht en slapende stock",
-  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.5.0.zip",
-  "sha256": "e54ffffc09b487a5a42b2306dca34137c920c1e88ce4a33c987bb3f2eed088da"
+  "version": "1.6.0",
+  "notes": "Volgorde van de tabbladen zelf in te stellen (Back-up & instellingen); het eerste tabblad is het startscherm",
+  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.6.0.zip",
+  "sha256": "898fc9af52a4818cd05ed44583b8f55e0904a248a460ba025319addb71047262"
 }

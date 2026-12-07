@@ -52,6 +52,7 @@ nav button.on{color:var(--ink);border-bottom-color:var(--accent)}
 .btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}
 .btn.pri:hover{filter:brightness(1.08)}
 .btn.sm{padding:3px 9px;font-size:13px}
+.btn:disabled{opacity:.35;cursor:default}
 .content{flex:1;overflow:auto;padding:0 24px 24px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:10px}
 .stats{display:flex;gap:12px;padding:0 24px 14px}
@@ -369,6 +370,10 @@ async function vSettings(){
      <button class="btn pri" onclick="$('#logofile').click()">Eigen logo kiezen…</button>
      ${S.brand.logo?`<button class="btn" onclick="resetLogo()">Standaardlogo terugzetten</button>`:''}
      <p class="note">PNG, JPG of SVG, max. 1 MB. Een logo met lichte kleuren of een transparante achtergrond komt het best uit op de donkere balk.</p></div>
+   <div class="section"><h3>Volgorde van de tabbladen</h3>
+     <p class="note">Verschuif de tabbladen met de pijltjes. Het eerste tabblad opent bij het opstarten.</p>
+     <div id="taborder">${tabOrderHtml()}</div>
+     <button class="btn" style="margin-top:10px" onclick="resetTabs()">Standaardvolgorde</button></div>
    <div class="section"><h3>Updates</h3>
      <p class="note">Je gebruikt versie <b>${esc(s.version)}</b>. Bij een update worden alleen de programmabestanden vervangen; je gegevens blijven staan en er wordt eerst een back-up gemaakt.</p>
      <div id="updbox"></div>
@@ -584,6 +589,37 @@ async function vDash(){
   if(!$('#view')._tip){ tipOn($('#view')); $('#view')._tip=1; }
 }
 
+
+/* ------------- VOLGORDE TABBLADEN ------------- */
+const TAB_NAMES = {};
+document.querySelectorAll('#tabs button').forEach(b=>TAB_NAMES[b.dataset.v]=b.textContent);
+function tabOrder(){ return [...document.querySelectorAll('#tabs button')].map(b=>b.dataset.v); }
+function applyTabOrder(order){
+  const nav=$('#tabs'); const known=tabOrder();
+  const full=order.filter(v=>known.includes(v)).concat(known.filter(v=>!order.includes(v)));
+  full.forEach(v=>nav.appendChild(nav.querySelector(`button[data-v="${v}"]`)));
+  return full;
+}
+async function loadTabOrder(){
+  let order=[]; try{ order=await api('/api/tabs'); }catch(e){}
+  const full=applyTabOrder(order);
+  // startscherm = eerste tabblad (behalve instellingen)
+  S.view = full.find(v=>v!=='settings') || 'stock';
+  document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.v===S.view));
+}
+function tabOrderHtml(){
+  const o=tabOrder();
+  return o.map((v,i)=>`<div style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid #efede7;max-width:420px">
+    <span class="note" style="width:18px">${i+1}</span><span style="flex:1">${esc(TAB_NAMES[v])}${i===0?' <span class="pill ok">startscherm</span>':''}</span>
+    <button class="btn sm" ${i===0?'disabled':''} onclick="moveTab(${i},-1)" title="Naar links">↑</button>
+    <button class="btn sm" ${i===o.length-1?'disabled':''} onclick="moveTab(${i},1)" title="Naar rechts">↓</button></div>`).join('');
+}
+async function moveTab(i,d){
+  const o=tabOrder(); [o[i],o[i+d]]=[o[i+d],o[i]];
+  applyTabOrder(o); await api('/api/tabs',{body:{order:o}}); $('#taborder').innerHTML=tabOrderHtml();
+}
+async function resetTabs(){ await api('/api/tabs',{body:{order:[]}}); location.reload(); }
+
 async function checkBackup(){
   try{ const s=await api('/api/settings'); if(!s.last_backup) return;
     const days=(Date.now()-new Date(s.last_backup))/864e5;
@@ -592,7 +628,7 @@ async function checkBackup(){
 }
 
 async function quitApp(){ if(!confirm('Stockbeheer afsluiten? Er wordt eerst een back-up gemaakt.')) return; await api('/api/quit',{body:{}}); document.body.innerHTML='<div style="margin:auto;text-align:center;color:#6b7370"><h2>Stockbeheer is afgesloten</h2><p>Je mag dit venster sluiten.</p></div>'; }
-loadBrand(); loadGroups().then(render).then(()=>setTimeout(()=>updCheck(false),1500));
+loadBrand(); Promise.all([loadGroups(), loadTabOrder()]).then(render).then(()=>setTimeout(()=>updCheck(false),1500));
 </script>
 </body>
 </html>

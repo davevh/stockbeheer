@@ -23,8 +23,9 @@ sha = hashlib.sha256(open(zpath, "rb").read()).hexdigest()
 repo = run("gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner")
 tag = f"v{version}"
 run("git", "add", *FILES)
-run("git", "commit", "-m", f"Versie {version}")
-run("git", "push")
+if subprocess.run(["git", "diff", "--cached", "--quiet"]).returncode:
+    run("git", "commit", "-m", f"Versie {version}")
+    run("git", "push")
 run("gh", "release", "create", tag, zpath, "--title", f"Stockbeheer {version}", "--notes", notes or f"Versie {version}")
 manifest = {"version": version, "notes": notes,
             "url": f"https://github.com/{repo}/releases/download/{tag}/stockbeheer-update.zip", "sha256": sha}

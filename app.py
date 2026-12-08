@@ -10,7 +10,7 @@ import base64, csv, hashlib, re, io, json, os, shutil, subprocess, sys, socket, 
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.10.0"
+VERSION = "1.11.0"
 # Waar het programma naar updates kijkt (GitHub). Leeg = geen automatische updates.
 UPDATE_MANIFEST = os.environ.get("UPDATE_MANIFEST", "https://raw.githubusercontent.com/davevh/stockbeheer/main/update.json")
 UPDATE_FILES = ("app.py", "start.bat", "static/index.html")  # alleen deze bestanden mag een update vervangen
@@ -619,7 +619,7 @@ def xml_esc(t):
     return str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
-def make_xlsx(sheet_rows, widths, title="Blad1"):
+def make_xlsx(sheet_rows, widths, title="Blad1", freeze=4):
     """Klein Excel-bestand zonder extra pakketten. Cel = waarde of (waarde, stijl): 1 vet, 2 euro, 3 vet+euro, 4 aantal, 5 vet+aantal, 6 titel."""
     def col(i):
         s = ""
@@ -638,14 +638,16 @@ def make_xlsx(sheet_rows, widths, title="Blad1"):
                     cells.append(f'<c r="{col(ci)}{ri}" s="{st}"/>')
                 continue
             ref = f"{col(ci)}{ri}"
-            if isinstance(v, (int, float)):
+            if isinstance(v, str) and v.startswith("="):
+                cells.append(f'<c r="{ref}" s="{st}"><f>{xml_esc(v[1:])}</f></c>')
+            elif isinstance(v, (int, float)):
                 cells.append(f'<c r="{ref}" s="{st}"><v>{v}</v></c>')
             else:
                 cells.append(f'<c r="{ref}" s="{st}" t="inlineStr"><is><t xml:space="preserve">{xml_esc(v)}</t></is></c>')
         xr.append(f'<row r="{ri}">{"".join(cells)}</row>')
     cols = "".join(f'<col min="{i+1}" max="{i+1}" width="{w}" customWidth="1"/>' for i, w in enumerate(widths))
     sheet = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-             f'<sheetViews><sheetView workbookViewId="0"><pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
+             f'<sheetViews><sheetView workbookViewId="0"><pane ySplit="{freeze}" topLeftCell="A{freeze + 1}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
              f'<cols>{cols}</cols><sheetData>{"".join(xr)}</sheetData>'
              '<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/>'
              '<pageSetup orientation="portrait" fitToWidth="1" fitToHeight="0"/></worksheet>')
@@ -726,6 +728,143 @@ tr.g td{{font-weight:700;padding-top:12px;border-bottom:1.5px solid #1d2321}} tr
 <div class="tot">Totale inventariswaarde: {eur(inv['total'])}</div>
 <div class="sign"><div>Datum</div><div>Handtekening</div></div>
 <script>setTimeout(()=>print(),600)</script></body></html>""".encode("utf-8")
+
+
+# ---------------------------------------------------------------- tellijst en exports
+def read_xlsx_rows(data):
+    """Leest het eerste werkblad van een .xlsx (zonder extra pakketten) als lijst van rijen."""
+    z = zipfile.ZipFile(io.BytesIO(data))
+    ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    import xml.etree.ElementTree as ET
+    shared = []
+    if "xl/sharedStrings.xml" in z.namelist():
+        for si in ET.fromstring(z.read("xl/sharedStrings.xml")).iter(ns + "si"):
+            shared.append("".join(t.text or "" for t in si.iter(ns + "t")))
+    sheet = next((n for n in z.namelist() if n.startswith("xl/worksheets/sheet")), None)
+    if not sheet:
+        raise RuntimeError("Geen werkblad gevonden in dit Excel-bestand")
+    out = []
+    for row in ET.fromstring(z.read(sheet)).iter(ns + "row"):
+        vals = {}
+        for c in row.iter(ns + "c"):
+            ref = c.get("r", "")
+            col = 0
+            for ch in ref:
+                if ch.isalpha():
+                    col = col * 26 + (ord(ch.upper()) - 64)
+            t, v = c.get("t"), c.find(ns + "v")
+            if t == "s" and v is not None:
+                val = shared[int(v.text)]
+            elif t == "inlineStr":
+                val = "".join(x.text or "" for x in c.iter(ns + "t"))
+            elif v is not None and v.text is not None:
+                try:
+                    val = float(v.text)
+                except ValueError:
+                    val = v.text
+            else:
+                val = None
+            vals[col - 1] = val
+        if vals:
+            out.append([vals.get(i) for i in range(max(vals) + 1)])
+    return out
+
+
+def count_sheet_rows(db, group_id, instock):
+    return [p for p in products(db, group_id) if not instock or p["stock"] != 0]
+
+
+def count_xlsx(db, group_id, instock, peil):
+    ps = count_sheet_rows(db, group_id, instock)
+    g = (db.execute("SELECT name FROM groups WHERE id=?", (group_id,)).fetchone() or ["Alle productgroepen"])[0] if group_id else "Alle productgroepen"
+    r = [[(f"Tellijst {g} – {nl_date(peil)}", 6)],
+         ["Vul de kolom 'Geteld' in en lees dit bestand in bij Inventaris tellen. Laat een vak leeg als je dat artikel niet telde. Kolom Nr niet wijzigen."], [],
+         [("Nr", 1), ("Productgroep", 1), ("Artikel", 1), ("Kleur", 1), ("Code", 1), ("Volgens programma", 1), ("Geteld", 1), ("Verschil", 1)]]
+    for i, p in enumerate(ps, start=5):
+        r.append([p["id"], p["group_name"], p["name"], p["color"], p["code"], (p["stock"], 4), "", f'=IF(G{i}="","",G{i}-F{i})'])
+    return make_xlsx(r, [7, 18, 30, 14, 14, 16, 10, 10], "Tellijst"), g
+
+
+def count_print_html(db, group_id, instock, peil):
+    ps = count_sheet_rows(db, group_id, instock)
+    e = xml_esc
+    g = (db.execute("SELECT name FROM groups WHERE id=?", (group_id,)).fetchone() or ["Alle productgroepen"])[0] if group_id else "Alle productgroepen"
+    q = lambda v: (f"{v:g}").replace(".", ",")
+    body, last = [], None
+    for p in ps:
+        if p["group_name"] != last:
+            body.append(f'<tr class="g"><td colspan="7">{e(p["group_name"])}</td></tr>')
+            last = p["group_name"]
+        body.append(f'<tr><td class="nr">{p["id"]}</td><td>{e(p["name"])}</td><td>{e(p["color"])}</td><td>{e(p["code"])}</td><td class="r big">{q(p["stock"])}</td><td class="chk"><span></span></td><td class="box"></td></tr>')
+    return f"""<!DOCTYPE html><html lang="nl"><head><meta charset="utf-8"><title>Tellijst {e(g)}</title><style>
+body{{font:12px/1.4 "Segoe UI",system-ui,sans-serif;color:#1d2321;margin:24px}} h1{{font-size:18px;margin:0}} .sub{{color:#6b7370;margin:2px 0 14px}}
+table{{width:100%;border-collapse:collapse}} th{{text-align:left;border-bottom:1.5px solid #1d2321;padding:5px 6px;font-size:10px;text-transform:uppercase}}
+td{{padding:7px 6px;border-bottom:1px solid #e3e1da}} .r{{text-align:right}} .big{{font-size:14px;font-weight:700;padding-right:14px}}
+td.box{{width:80px;border:1px solid #9aa19e}} td.nr{{color:#9aa19e;font-size:10px;width:30px}} td.chk{{width:56px;text-align:center}} td.chk span{{display:inline-block;width:16px;height:16px;border:1.5px solid #1d2321;border-radius:3px;vertical-align:middle}} tr.g td{{font-weight:700;padding-top:12px;border-bottom:1.5px solid #1d2321}}
+.noprint{{background:#e3f0ea;padding:10px 14px;border-radius:8px;margin-bottom:16px}} @media print{{.noprint{{display:none}} body{{margin:0}} tr{{page-break-inside:avoid}} thead{{display:table-header-group}}}}
+</style></head><body><div class="noprint">Druk deze lijst af en loop ermee door het magazijn. Vul daarna enkel de afwijkingen in bij Inventaris tellen. <button onclick="print()">Afdrukken</button></div>
+<h1>Tellijst {e(g)}</h1><div class="sub">Telling op {nl_date(peil)} · {len(ps)} artikels · Geteld door: ____________________</div>
+<p style="margin:0 0 10px">Klopt het aantal? Vink <b>✓</b> aan. Klopt het niet? Schrijf het echte aantal in het vak <b>Geteld</b>.</p>
+<table><thead><tr><th>Nr</th><th>Artikel</th><th>Kleur</th><th>Code</th><th class=r>In programma</th><th style="text-align:center">✓ klopt</th><th>Geteld</th></tr></thead><tbody>{''.join(body)}</tbody></table>
+<script>setTimeout(()=>print(),600)</script></body></html>""".encode("utf-8")
+
+
+def count_import(db, data_b64):
+    raw = base64.b64decode(data_b64.split(",")[-1])
+    try:
+        rws = read_xlsx_rows(raw)
+    except zipfile.BadZipFile:
+        raise RuntimeError("Dit is geen Excel-bestand (.xlsx)")
+    hdr = next((i for i, r in enumerate(rws) if r and "Nr" in [str(x).strip() if x else "" for x in r] and "Geteld" in [str(x).strip() if x else "" for x in r]), None)
+    if hdr is None:
+        raise RuntimeError("Dit lijkt geen tellijst van Stockbeheer: de kolommen 'Nr' en 'Geteld' ontbreken")
+    h = [str(x).strip() if x else "" for x in rws[hdr]]
+    ci, cg = h.index("Nr"), h.index("Geteld")
+    counts = []
+    for r in rws[hdr + 1:]:
+        if len(r) <= max(ci, cg) or r[ci] in (None, "") or r[cg] in (None, ""):
+            continue
+        try:
+            counts.append({"id": int(float(r[ci])), "counted": float(str(r[cg]).replace(",", "."))})
+        except ValueError:
+            continue
+    if not counts:
+        raise RuntimeError("Er staan geen getelde aantallen in de kolom 'Geteld'")
+    return {"counts": counts}
+
+
+def stock_xlsx(db, group_id, instock):
+    ps = [p for p in products(db, group_id) if not instock or p["stock"] != 0]
+    r = [[(f"Stocklijst – {nl_date(date.today().isoformat())}", 6)], [], [],
+         [("Productgroep", 1), ("Artikel", 1), ("Kleur", 1), ("Code", 1), ("Aankoopprijs", 1), ("Stock", 1), ("Onderweg", 1), ("Waarde", 1), ("Minimum", 1)]]
+    for p in ps:
+        r.append([p["group_name"], p["name"], p["color"], p["code"], (p["purchase_price"] or 0, 2), (p["stock"], 4), (p["on_order"], 4),
+                  (round(p["stock"] * (p["purchase_price"] or 0), 2), 2), (p["min_stock"], 4) if p["min_active"] else ""])
+    r += [[], [("Totaal", 1), "", "", "", "", (sum(p["stock"] for p in ps), 5), "", (round(sum(p["stock"] * (p["purchase_price"] or 0) for p in ps), 2), 3)]]
+    return make_xlsx(r, [18, 30, 14, 14, 13, 9, 10, 14, 10], "Stock")
+
+
+def quarter_xlsx(db, group_id, year):
+    d = quarter_overview(db, group_id, year)
+    g = (db.execute("SELECT name FROM groups WHERE id=?", (group_id,)).fetchone() or [""])[0]
+    hdr = [("Artikel", 1), ("Kleur", 1), ("IKP", 1), ("Begin", 1)] + [(f"{a} K{q}", 1) for q in range(1, 5) for a in ("In", "Uit", "Rest")] + [("Correcties", 1), ("Eind", 1), ("Waarde", 1)]
+    r = [[(f"Kwartaaloverzicht {g} {year}", 6)], [], [], hdr]
+    for x in d:
+        r.append([x["name"], x["color"], (x["price"], 2), (x["begin"], 4)] + [(x[f"{a}{q}"], 4) for q in range(1, 5) for a in ("in", "out", "rest")]
+                 + [(x["corr"], 4), (x["end"], 4), (round(x["value"], 2), 2)])
+    tot = lambda k: sum(x[k] for x in d)
+    r += [[], [("Totaal", 1), "", "", (tot("begin"), 5)] + [(tot(f"{a}{q}"), 5) for q in range(1, 5) for a in ("in", "out", "rest")]
+          + [(tot("corr"), 5), (tot("end"), 5), (round(tot("value"), 2), 3)]]
+    return make_xlsx(r, [24, 12, 10, 8] + [7] * 12 + [10, 8, 12], "Kwartaal")
+
+
+def low_xlsx(db):
+    ps = products(db, low=True)
+    r = [[(f"Lage stock – {nl_date(date.today().isoformat())}", 6)], [], [],
+         [("Productgroep", 1), ("Artikel", 1), ("Kleur", 1), ("Code", 1), ("Stock", 1), ("Onderweg", 1), ("Minimum", 1), ("Tekort", 1)]]
+    for p in ps:
+        r.append([p["group_name"], p["name"], p["color"], p["code"], (p["stock"], 4), (p["on_order"], 4), (p["min_stock"], 4), (p["min_stock"] - p["stock"], 4)])
+    return make_xlsx(r, [18, 30, 14, 14, 9, 10, 10, 9], "Lage stock")
 
 
 # ---------------------------------------------------------------- aankoopfacturen (PDF)
@@ -1469,6 +1608,20 @@ class Handler(BaseHTTPRequestHandler):
                     n += 1
             db.commit()
             return {"corrections": n}
+        if m == "GET" and path == "/api/export/stock.xlsx":
+            return ("xlsx", f"Stocklijst_{date.today().isoformat()}.xlsx", stock_xlsx(db, g, qs.get("instock") == "1"))
+        if m == "GET" and path == "/api/export/quarter.xlsx":
+            y = qs.get("year", date.today().year)
+            return ("xlsx", f"Kwartaaloverzicht_{y}.xlsx", quarter_xlsx(db, g, y))
+        if m == "GET" and path == "/api/export/low.xlsx":
+            return ("xlsx", f"Lage_stock_{date.today().isoformat()}.xlsx", low_xlsx(db))
+        if m == "GET" and path == "/api/count/sheet.xlsx":
+            data, gname = count_xlsx(db, g, qs.get("instock") == "1", qs.get("date") or date.today().isoformat())
+            return ("xlsx", f"Tellijst_{gname}_{qs.get('date') or date.today().isoformat()}.xlsx".replace(" ", "_").replace("/", "-"), data)
+        if m == "GET" and path == "/tellijst":
+            return ("html", count_print_html(db, g, qs.get("instock") == "1", qs.get("date") or date.today().isoformat()))
+        if m == "POST" and path == "/api/count/import":
+            return count_import(db, self.body()["data"])
         if m == "GET" and path == "/api/export/stock.csv":
             data = products(db, g, instock=qs.get("instock") == "1")
             return ("stocklijst.csv", to_csv(

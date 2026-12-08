@@ -203,7 +203,7 @@ async function vStock(){
     <span class="scanbox"><select id="scank" title="Wat gebeurt er na het scannen?"><option value="in" ${S.scank==='out'?'':'selected'}>In</option><option value="out" ${S.scank==='out'?'selected':''}>Uit</option></select><input id="scan" class="search" style="width:190px" placeholder="▮▯▮ Scan barcode…" onkeydown="if(event.key==='Enter'){event.preventDefault();scan(this.value)}"></span>
     <input class="search" placeholder="Zoek artikel, kleur, code…" value="${esc(S.q)}" oninput="S.q=this.value;clearTimeout(S._t);S._t=setTimeout(vStockTable,200)">
     <label class="chk"><input type="checkbox" ${S.instock?'checked':''} onchange="S.instock=this.checked;vStockTable()"> Alleen met stock</label>
-    <a class="btn" href="/api/export/stock.csv?group=${S.group}&instock=${S.instock?1:0}">Exporteer naar Excel</a>
+    <a class="btn" href="/api/export/stock.xlsx?group=${S.group}&instock=${S.instock?1:0}">Exporteer naar Excel</a>
     <button class="btn pri" onclick="editProduct()">+ Nieuw artikel</button>`;
   $('#stats').innerHTML = `<div class="stat"><div>Stockwaarde groep</div><b>${eur.format(g.value||0)}</b></div>
     <div class="stat"><div>Artikels op stock</div><b>${g.n_stock}</b></div>
@@ -293,7 +293,7 @@ async function vQuarter(){
   $('#bar').innerHTML = `<h1>Kwartaaloverzicht<small>${esc(g.name)}</small></h1>
     <select class="btn" onchange="S.year=+this.value;vQuarter()">${[0,1,2].map(i=>S.year-1+i).filter((v,i,a)=>a.indexOf(v)===i).concat([new Date().getFullYear()]).filter((v,i,a)=>a.indexOf(v)===i).sort().map(y=>`<option ${y===S.year?'selected':''}>${y}</option>`).join('')}</select>
     <label class="chk"><input type="checkbox" ${S.instock?'checked':''} onchange="S.instock=this.checked;vQuarter()"> Alleen artikels met beweging of stock</label>
-    <a class="btn" href="/api/export/quarter.csv?group=${S.group}&year=${S.year}">Exporteer naar Excel</a>`;
+    <a class="btn" href="/api/export/quarter.xlsx?group=${S.group}&year=${S.year}">Exporteer naar Excel</a>`;
   let d = await api(`/api/quarter?group=${S.group}&year=${S.year}`);
   if(S.instock) d=d.filter(r=>r.begin||r.end||[1,2,3,4].some(q=>r['in'+q]||r['out'+q]));
   const tot = k => d.reduce((a,r)=>a+(r[k]||0),0);
@@ -336,8 +336,13 @@ async function vCount(){
   const g=grp();
   $('#bar').innerHTML = `<h1>Inventaris tellen<small>${esc(g.name)}</small></h1>
     <label class="chk"><input type="checkbox" ${S.instock?'checked':''} onchange="S.instock=this.checked;vCount()"> Alleen artikels met stock</label>
-    <span class="note">Telling op</span><input id="cd" type="date" class="btn" value="${today()}">
-    <button class="btn pri" onclick="saveCount()">Telling verwerken</button>`;
+    <span class="note">Telling op</span><input id="cd" type="date" class="btn" value="${S.cdate||today()}" onchange="S.cdate=this.value">
+    <a class="btn" href="#" onclick="this.href='/api/count/sheet.xlsx?group=${S.group}&instock=${S.instock?1:0}&date='+$('#cd').value">Tellijst (Excel)</a>
+    <button class="btn pri" onclick="window.open('/tellijst?group=${S.group}&instock=${S.instock?1:0}&date='+$('#cd').value,'_blank')">Tellijst afdrukken</button>
+    <button class="btn" onclick="window.open('/tellijst?instock=${S.instock?1:0}&date='+$('#cd').value,'_blank')">Alle groepen afdrukken</button>
+    <input type="file" id="cfile" accept=".xlsx" style="display:none" onchange="importCount(this)">
+    <button class="btn" onclick="$('#cfile').click()">Ingevulde tellijst inlezen…</button>
+    <button class="btn" onclick="saveCount()">Telling verwerken</button>`;
   const list = await api(`/api/products?group=${S.group}&instock=${S.instock?1:0}`);
   $('#view').innerHTML = `<div class="section note">Vul enkel in wat je geteld hebt. Wijkt het af van de stock in het programma, dan wordt het verschil als correctie geboekt. Lege vakjes blijven ongewijzigd.</div>
    <table><thead><tr><th>Artikel</th><th>Kleur</th><th class="r">Volgens programma</th><th class="r">Geteld</th><th class="r">Verschil</th></tr></thead><tbody>
@@ -345,6 +350,15 @@ async function vCount(){
      <td class="r"><input class="cell" data-id="${p.id}" data-old="${p.stock}" type="number" oninput="cdiff(this)"></td><td class="r" id="d${p.id}"></td></tr>`).join('')}</tbody></table>`;
 }
 function cdiff(i){ const d=i.value===''?null:(+i.value - +i.dataset.old); i.classList.toggle('changed',d!==null&&d!==0); $('#d'+i.dataset.id).innerHTML = d===null||d===0?'':(d>0?'+':'')+nf.format(d); }
+function importCount(input){
+  const f=input.files[0]; if(!f) return; input.value='';
+  const r=new FileReader(); r.onload=async()=>{
+    let res; try{ res=await api('/api/count/import',{body:{data:r.result}}); }catch(e){ return; }
+    let filled=0, other=0;
+    res.counts.forEach(c=>{ const i=document.querySelector(`input.cell[data-id="${c.id}"]`); if(i){ i.value=c.counted; cdiff(i); filled++; } else other++; });
+    toast(`${filled} getelde aantallen ingevuld${other?` (${other} uit een andere groep of filter niet getoond)`:''}. Kijk ze na en klik op "Telling verwerken".`);
+  }; r.readAsDataURL(f);
+}
 async function saveCount(){
   const c=[...document.querySelectorAll('input.cell')].filter(i=>i.value!=='').map(i=>({id:+i.dataset.id,counted:+i.value}));
   if(!c.length) return toast('Nog niets ingevuld');
@@ -353,7 +367,7 @@ async function saveCount(){
 
 /* ------------- LAGE STOCK ------------- */
 async function vLow(){
-  $('#bar').innerHTML = `<h1>Lage stock<small>alle productgroepen</small></h1>`;
+  $('#bar').innerHTML = `<h1>Lage stock<small>alle productgroepen</small></h1><a class="btn" href="/api/export/low.xlsx">Exporteer naar Excel</a>`;
   const list = await api('/api/products?low=1');
   $('#view').innerHTML = !list.length ? `<div class="empty">Niets onder het minimum. Stel een minimum in via een artikel → Bewerken → "Waarschuwen bij lage stock".</div>` :
    `<table><thead><tr><th>Productgroep</th><th>Artikel</th><th>Kleur</th><th class="r">Stock</th><th class="r">Minimum</th><th class="r">Tekort</th><th></th></tr></thead><tbody>

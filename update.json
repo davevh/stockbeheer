@@ -1,6 +1,6 @@
 {
-  "version": "1.10.0",
-  "notes": "Nieuw tabblad Bestellen: bestelvoorstel per leverancier, lopende bestellingen (ook als Excel/PDF), automatisch afvinken bij een aankoopfactuur en 'onderweg' in de stocklijst",
-  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.10.0.zip",
-  "sha256": "6f05ae7954279b65519af9ee49c7652117733cdd34518335a1f0e70fa9adb888"
+  "version": "1.11.0",
+  "notes": "Inventaris tellen: tellijst afdrukken om door het magazijn te lopen, tellijst als Excel en ingevulde tellijst inlezen; Stock, Kwartaal en Lage stock exporteren nu als echte Excel",
+  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.11.0.zip",
+  "sha256": "70f824a442231a48559fdf89aa1c01eb0cb0245359450147630f60bc71efd241"
 }

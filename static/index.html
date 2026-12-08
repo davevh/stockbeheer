@@ -37,8 +37,8 @@ aside{width:250px;flex:none;background:var(--side);color:var(--side-ink);display
 .sidefoot b{color:var(--side-ink);font-weight:600}
 /* main */
 main{flex:1;display:flex;flex-direction:column;min-width:0}
-nav{display:flex;gap:2px;padding:0 24px;background:var(--panel);border-bottom:1px solid var(--line)}
-nav button{background:none;border:0;padding:15px 14px 13px;color:var(--muted);border-bottom:2px solid transparent;font-weight:500}
+nav{display:flex;gap:0;padding:0 18px;background:var(--panel);border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:thin}
+nav button{white-space:nowrap;flex:none;background:none;border:0;padding:15px 11px 13px;color:var(--muted);border-bottom:2px solid transparent;font-weight:500}
 nav button:hover{color:var(--ink)}
 nav button.on{color:var(--ink);border-bottom-color:var(--accent)}
 .bar{display:flex;align-items:center;gap:10px;padding:18px 24px 12px;flex-wrap:wrap}
@@ -138,6 +138,7 @@ details{margin-top:8px}summary{cursor:pointer;font-weight:500;padding:4px 0}
     <button data-v="prices">Prijzen</button>
     <button data-v="count">Inventaris tellen</button>
     <button data-v="low">Lage stock</button>
+    <button data-v="purchase">Aankoopfacturen</button>
     <button data-v="onfact">Import uit onFact</button>
     <button data-v="settings">Back-up &amp; instellingen</button>
   </nav>
@@ -189,7 +190,7 @@ document.querySelector('.content').addEventListener('scroll',()=>{ const v=$('#v
 async function render(){
   $('#vtip').style.opacity=0;
   $('#stats').innerHTML=''; $('#warn').innerHTML=''; $('#view').style.background=''; $('#view').style.border='';
-  ({dash:vDash, stock:vStock, quarter:vQuarter, prices:vPrices, count:vCount, low:vLow, onfact:vOnfact, settings:vSettings})[S.view]();
+  ({purchase:vPurchase, dash:vDash, stock:vStock, quarter:vQuarter, prices:vPrices, count:vCount, low:vLow, onfact:vOnfact, settings:vSettings})[S.view]();
   checkBackup();
 }
 
@@ -633,6 +634,105 @@ async function moveTab(i,d){
   applyTabOrder(o); await api('/api/tabs',{body:{order:o}}); $('#taborder').innerHTML=tabOrderHtml();
 }
 async function resetTabs(){ await api('/api/tabs',{body:{order:[]}}); location.reload(); }
+
+
+/* ------------- AANKOOPFACTUREN ------------- */
+const PF = {inv:null};
+async function vPurchase(){
+  if(PF.inv) return pfPreview();
+  $('#bar').innerHTML = `<h1>Aankoopfacturen<small>PDF van een leverancier inlezen → stock in</small></h1>
+    <input type="file" id="pffile" accept="application/pdf,.pdf" style="display:none" onchange="pfUpload(this)">
+    <button class="btn pri" onclick="$('#pffile').click()">PDF-factuur opladen…</button>`;
+  const docs = await api('/api/purchase/docs');
+  $('#view').innerHTML = `<div class="section"><h3>Zo werkt het</h3><p class="note">1. Laad de PDF-factuur van je leverancier op.<br>2. Je ziet alle lijnen met aantal en prijs. Per lijn kies je: koppelen aan een bestaand artikel, nieuw artikel aanmaken of overslaan.<br>3. Klik op Inboeken: de aantallen komen in je stock. Er wordt eerst een back-up gemaakt.</p>
+     <p class="note">Een volgende keer herkent het programma de artikelcodes van die leverancier vanzelf. Een factuur die al ingeboekt werd, wordt gemeld.</p></div>
+    <div class="section"><h3>Ingeboekte facturen</h3>${docs.length?`<table class="hist"><thead><tr><th>Datum</th><th>Leverancier</th><th>Factuur</th><th class="r">Lijnen</th><th class="r">Totaal</th><th>Ingeboekt op</th></tr></thead><tbody>
+      ${docs.map(d=>`<tr><td>${d.date||''}</td><td>${esc(d.supplier)}</td><td>${esc(d.number)}</td><td class="r">${d.lines}</td><td class="r">${d.total!=null?eur.format(d.total):''}</td><td class="note">${d.created}</td></tr>`).join('')}</tbody></table>`:'<p class="note">Nog geen facturen ingeboekt.</p>'}</div>`;
+}
+function pfUpload(input){
+  const f=input.files[0]; if(!f) return;
+  if(f.size>15*1024*1024) return toast('Het bestand is te groot (max. 15 MB)',true);
+  const r=new FileReader();
+  r.onload=async()=>{
+    $('#view').innerHTML='<div class="empty">Factuur lezen… (de eerste keer wordt de PDF-lezer gedownload)</div>';
+    try{ PF.inv = await api('/api/purchase/parse',{body:{name:f.name, data:r.result}}); }
+    catch(e){ $('#view').innerHTML=`<div class="empty">${esc(e.message)}</div>`; return; }
+    const sg = S.groups.find(x=>x.name.toLowerCase()===PF.inv.supplier.toLowerCase());
+    const g = PF.inv.default_group || (sg?sg.id:-1);
+    PF.inv.group = g; PF.inv.update_prices = true;
+    PF.inv.lines.forEach(l=>{ l.group_id=g;
+      l.choice = l.match ? 'p:'+l.match.id : (l.suggestions && l.suggestions[0] && l.suggestions[0].score>=0.6 ? 'p:'+l.suggestions[0].id : 'new'); });
+    vPurchase();
+  };
+  r.readAsDataURL(f);
+}
+function pfOptions(l,i){
+  let o='';
+  if(l.match) o+=`<option value="p:${l.match.id}">✓ ${esc(l.match.label)} · ${esc(l.match.how)}</option>`;
+  (l.suggestions||[]).forEach(s=>o+=`<option value="p:${s.id}">Koppelen aan: ${esc(s.label)}</option>`);
+  (l.extra||[]).forEach(s=>o+=`<option value="p:${s.id}">Koppelen aan: ${esc(s.label)}</option>`);
+  o+=`<option value="new">＋ Nieuw artikel aanmaken</option><option value="skip">Overslaan</option><option value="search">Ander artikel zoeken…</option>`;
+  return o.replace(`value="${l.choice}"`,`value="${l.choice}" selected`);
+}
+function pfPreview(){
+  const v=PF.inv; const act=v.lines.filter(l=>l.choice!=='skip');
+  const qty=act.reduce((a,l)=>a+(+l.qty||0),0);
+  $('#bar').innerHTML = `<h1>Factuur inboeken<small>${esc(v.file_name||'')}</small></h1>
+    <button class="btn" onclick="PF.inv=null;vPurchase()">Annuleren</button>
+    <button class="btn pri" onclick="pfApply()">Inboeken (${act.length} lijnen, ${nf.format(qty)} stuks)</button>`;
+  $('#stats').innerHTML = `<div class="stat"><div>Lijnen op factuur</div><b>${v.lines.length}</b></div>
+    <div class="stat"><div>Som van de lijnen</div><b>${eur.format(v.sum)}</b></div>
+    <div class="stat"><div>Totaal op factuur (excl. btw)</div><b>${v.total!=null?eur.format(v.total):'?'}</b></div>
+    <div class="stat"><div>Controle</div><b style="color:${v.sum_ok?'var(--accent)':'var(--warn)'}">${v.sum_ok?'✓ klopt':'⚠ nakijken'}</b></div>`;
+  $('#warn').innerHTML = (v.duplicate?`<div class="warnbox" style="margin-top:14px">Factuur ${esc(v.number)} van ${esc(v.supplier)} werd al eens ingeboekt. Opnieuw inboeken telt de aantallen dubbel.</div>`:'')
+    + (!v.sum_ok?`<div class="warnbox" style="margin-top:14px">De som van de gevonden lijnen is niet gelijk aan het factuurtotaal. Misschien werd een lijn niet herkend: vergelijk even met de PDF.</div>`:'')
+    + (!v.template?`<div class="warnbox" style="margin-top:14px">Voor deze leverancier is er nog geen vast sjabloon; het programma las de factuur zo goed mogelijk. Kijk de lijnen na. Stuur de PDF naar Dave voor een vast sjabloon.</div>`:'');
+  const hasSup = S.groups.some(g=>g.name.toLowerCase()===v.supplier.toLowerCase());
+  const gsel=(val,on)=>`<select class="btn sm" onchange="${on}">${hasSup?'':`<option value="-1" ${val==-1?'selected':''}>＋ Nieuwe groep: ${esc(v.supplier)}</option>`}${S.groups.map(g=>`<option value="${g.id}" ${g.id==val?'selected':''}>${esc(g.name)}</option>`).join('')}</select>`;
+  $('#view').innerHTML = `<div class="section"><div class="row2" style="grid-template-columns:2fr 1fr 1fr">
+      <div class="f"><label>Leverancier</label><input value="${esc(v.supplier)}" oninput="PF.inv.supplier=this.value"></div>
+      <div class="f"><label>Factuurnummer</label><input value="${esc(v.number)}" oninput="PF.inv.number=this.value"></div>
+      <div class="f"><label>Factuurdatum (datum van de boeking)</label><input type="date" value="${v.date}" oninput="PF.inv.date=this.value"></div></div>
+    <label class="chk"><input type="checkbox" ${v.update_prices?'checked':''} onchange="PF.inv.update_prices=this.checked"> Aankoopprijs van gekoppelde artikels bijwerken met de prijs op deze factuur</label>
+    <div style="margin-top:8px" class="note">Nieuwe artikels standaard in groep ${gsel(v.group,"pfAllGroups(this.value)")}</div></div>
+    <table><thead><tr><th>Code</th><th>Omschrijving</th><th class="r">Aantal</th><th class="r">Prijs</th><th class="r">Subtotaal</th><th>Wat gebeurt er?</th></tr></thead><tbody>
+    ${v.lines.map((l,i)=>`<tr style="${l.choice==='skip'?'opacity:.45':''}"><td>${esc(l.code)}</td><td style="white-space:normal;min-width:240px">${esc(l.desc)}</td>
+      <td class="r"><input class="cell" style="width:70px" type="number" value="${l.qty}" oninput="PF.inv.lines[${i}].qty=+this.value"></td>
+      <td class="r">${eur.format(l.price)}</td><td class="r">${eur.format(l.subtotal)}</td>
+      <td><select class="btn sm" style="max-width:360px" onchange="pfChoose(${i},this.value)">${pfOptions(l,i)}</select>
+        ${l.choice==='new'?` <span class="note">in</span> ${gsel(l.group_id,`PF.inv.lines[${i}].group_id=+this.value`)}`:''}
+        ${l.match && l.choice==='p:'+l.match.id && v.update_prices && Math.abs((l.match.old_price||0)-l.price)>0.004?`<div class="note">prijs ${eur.format(l.match.old_price||0)} → ${eur.format(l.price)}</div>`:''}</td></tr>`).join('')}
+    </tbody></table>`;
+}
+function pfAllGroups(g){ PF.inv.group=+g; PF.inv.lines.forEach(l=>l.group_id=+g); pfPreview(); }
+function pfChoose(i,val){
+  if(val==='search') return pfSearch(i);
+  PF.inv.lines[i].choice=val; pfPreview();
+}
+function pfSearch(i){
+  const l=PF.inv.lines[i];
+  modal(`<h2>Artikel zoeken</h2><div class="sub">${esc(l.code)} · ${esc(l.desc)}</div><div class="body">
+    <input class="search" style="width:100%" id="pfq" placeholder="Zoek op naam, kleur, code…" oninput="pfSearchRun(${i})"><div id="pfres" style="margin-top:10px"></div></div>
+    <div class="foot"><button class="btn" onclick="close_();pfPreview()">Annuleren</button></div>`);
+  $('#pfq').value = l.desc.split('|')[0].trim(); pfSearchRun(i);
+}
+async function pfSearchRun(i){
+  const q=$('#pfq').value.trim(); if(q.length<2){ $('#pfres').innerHTML=''; return; }
+  const r=await api('/api/products?q='+encodeURIComponent(q));
+  $('#pfres').innerHTML = r.length?`<table class="hist"><tbody>${r.slice(0,30).map(p=>`<tr><td>${esc(p.name)} ${esc(p.color)}</td><td class="note">${esc(p.group_name)}</td><td class="act"><button class="btn sm" onclick="pfPick(${i},${p.id},'${esc((p.name+' '+p.color).trim()+' ('+p.group_name+')').replace(/'/g,"&#39;")}')">Kiezen</button></td></tr>`).join('')}</tbody></table>`:'<p class="note">Niets gevonden.</p>';
+}
+function pfPick(i,id,label){ const l=PF.inv.lines[i]; (l.extra=l.extra||[]).push({id,label}); l.choice='p:'+id; close_(); pfPreview(); }
+async function pfApply(){
+  const v=PF.inv;
+  if(v.duplicate && !confirm('Deze factuur werd al ingeboekt. Toch opnieuw inboeken (aantallen worden dubbel geteld)?')) return;
+  const lines=v.lines.map(l=>{ const b={code:l.code, desc:l.desc, qty:l.qty, price:l.price};
+    if(l.choice==='skip') b.action='skip'; else if(l.choice==='new'){ b.action='new'; b.group_id=l.group_id; } else { b.action='link'; b.product_id=+l.choice.slice(2); }
+    return b; });
+  if(lines.some(l=>l.action==='new' && !l.group_id)) return toast('Kies een groep voor de nieuwe artikels',true);
+  const r=await api('/api/purchase/apply',{body:{supplier:v.supplier, number:v.number, date:v.date, total:v.total, file_name:v.file_name, update_prices:v.update_prices, lines}});
+  toast(`Ingeboekt: ${r.in} lijnen${r.nieuw?`, ${r.nieuw} nieuwe artikels`:''}${r.overgeslagen?`, ${r.overgeslagen} overgeslagen`:''}`);
+  PF.inv=null; await loadGroups(); render();
+}
 
 async function checkBackup(){
   try{ const s=await api('/api/settings'); if(!s.last_backup) return;

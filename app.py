@@ -6,11 +6,11 @@ Alle gegevens staan in data/stock.db op deze pc. Niets gaat naar internet,
 behalve als je zelf de onFact-koppeling gebruikt.
 Werkt met standaard Python 3.10+ zonder extra pakketten.
 """
-import base64, csv, hashlib, io, json, os, shutil, subprocess, sys, socket, sqlite3, threading, zipfile, time, urllib.error, urllib.parse, urllib.request, webbrowser, atexit
+import base64, csv, hashlib, re, io, json, os, shutil, subprocess, sys, socket, sqlite3, threading, zipfile, time, urllib.error, urllib.parse, urllib.request, webbrowser, atexit
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 # Waar het programma naar updates kijkt (GitHub). Leeg = geen automatische updates.
 UPDATE_MANIFEST = os.environ.get("UPDATE_MANIFEST", "https://raw.githubusercontent.com/davevh/stockbeheer/main/update.json")
 UPDATE_FILES = ("app.py", "start.bat", "static/index.html")  # alleen deze bestanden mag een update vervangen
@@ -39,6 +39,12 @@ CREATE TABLE IF NOT EXISTS movements(
   created TEXT DEFAULT (datetime('now','localtime')));
 CREATE INDEX IF NOT EXISTS mv_prod ON movements(product_id, date);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS supplier_codes(
+  supplier TEXT NOT NULL, code TEXT NOT NULL, product_id INTEGER NOT NULL REFERENCES products(id),
+  PRIMARY KEY(supplier, code));
+CREATE TABLE IF NOT EXISTS purchase_docs(
+  id INTEGER PRIMARY KEY, supplier TEXT NOT NULL, number TEXT NOT NULL, date TEXT, total REAL,
+  lines INTEGER, file_name TEXT, created TEXT DEFAULT (datetime('now','localtime')));
 """
 
 
@@ -449,6 +455,224 @@ def to_csv(header, data):
     for r in data:
         w.writerow([fmt(v) for v in r])
     return buf.getvalue().encode("utf-8")
+
+
+# ---------------------------------------------------------------- aankoopfacturen (PDF)
+LIB = os.path.join(BASE, "lib")
+LIB_NAME = "pypdf-6.17.0"
+LIB_URL = "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/lib-pypdf-6.17.0.zip"
+LIB_SHA = "eeeff92f716f2c79ea37a84a5d317c95bb701944ffe2edb9772f71f50a4e836e"
+
+
+def ensure_pdf_lib():
+    """De PDF-lezer (pypdf, BSD-licentie) wordt één keer van GitHub gehaald."""
+    if LIB not in sys.path:
+        sys.path.insert(0, LIB)
+    try:
+        import pypdf  # noqa: F401
+        return
+    except ImportError:
+        pass
+    try:
+        data = http_get(LIB_URL, timeout=60)
+    except Exception:
+        raise RuntimeError("De PDF-lezer kon niet gedownload worden. Controleer de internetverbinding en probeer opnieuw.")
+    if hashlib.sha256(data).hexdigest() != LIB_SHA:
+        raise RuntimeError("De gedownloade PDF-lezer is beschadigd. Probeer opnieuw.")
+    z = zipfile.ZipFile(io.BytesIO(data))
+    for n in z.namelist():
+        if n.startswith("pypdf/") and ".." not in n and not n.endswith("/"):
+            dest = os.path.join(LIB, *n.split("/"))
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            with open(dest, "wb") as f:
+                f.write(z.read(n))
+    import importlib
+    importlib.invalidate_caches()
+    import pypdf  # noqa: F401
+
+
+def pdf_text(data):
+    ensure_pdf_lib()
+    import pypdf
+    r = pypdf.PdfReader(io.BytesIO(data))
+    pages = []
+    for p in r.pages:
+        try:
+            pages.append(p.extract_text(extraction_mode="layout") or "")
+        except Exception:
+            pages.append(p.extract_text() or "")
+    return "\n".join(pages)
+
+
+def eu_num(t):
+    t = t.replace("€", "").replace(" ", "").strip()
+    if "," in t:
+        t = t.replace(".", "").replace(",", ".")
+    return float(t)
+
+
+NUM = r"\d+(?:\.\d{3})*(?:,\d+)?|\d+(?:\.\d+)?"
+# Leveranciers met een vast sjabloon. Een nieuwe leverancier: stuur Dave een voorbeeldfactuur.
+TEMPLATES = [
+    {"supplier": "Moto Master Europe BV", "detect": "Moto Master Europe",
+     "number": r"Factuurnummer:.*\n\s*(\S+)", "date": r"Factuurnummer:.*\n\s*\S+\s+(\d{2}-\d{2}-\d{4})",
+     "total": r"Excl\.\s*BTW\s+€\s*(" + NUM + ")",
+     "code": r"^\s*\[([^\]]+)\]\s*"},
+]
+
+
+def parse_invoice(text):
+    tpl = next((t for t in TEMPLATES if t["detect"].lower() in text.lower()), None)
+    first = next((l.strip() for l in text.splitlines() if l.strip()), "Onbekende leverancier")
+    head = {"supplier": tpl["supplier"] if tpl else re.split(r"\s{2,}", first)[0], "template": bool(tpl)}
+
+    def grab(key, default=None, generic=None):
+        pat = (tpl or {}).get(key) or generic
+        if not pat:
+            return default
+        m = re.search(pat, text, re.I)
+        return m.group(1).strip() if m else default
+    head["number"] = grab("number", "", r"(?:factuur\s*(?:nummer|nr\.?)|invoice\s*(?:number|no\.?))\s*[:#]?\s*([A-Z0-9][\w\-/]+)")
+    d = grab("date", "", r"(?:factuurdatum|datum|invoice date|date)\s*[:]?\s*(\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})")
+    m = re.match(r"(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})", d or "")
+    if m:
+        y = int(m.group(3)); y = y + 2000 if y < 100 else y
+        head["date"] = f"{y:04d}-{int(m.group(2)):02d}-{int(m.group(1)):02d}"
+    else:
+        head["date"] = date.today().isoformat()
+    tot = grab("total", None, r"(?:totaal\s*excl\.?\s*btw|excl\.?\s*btw|subtotaal|netto)\s*[:]?\s*€?\s*(" + NUM + ")")
+    head["total"] = eu_num(tot) if tot else None
+    code_re = re.compile((tpl or {}).get("code") or r"^\s*\[([^\]]+)\]\s*")
+    # aantal [eenheid] prijs [€] subtotaal  aan het einde van een lijn; aantal x prijs moet het subtotaal geven
+    tail = re.compile(r"(" + NUM + r")\s*(?:[A-Za-z()]{1,10}\s+)?(?:€\s*)?(" + NUM + r")\s+(?:€\s*)?(" + NUM + r")\s*$")
+    lines, cur = [], None
+    rows_ = text.splitlines()
+    for i, raw in enumerate(rows_):
+        if not raw.strip():
+            cur = None  # na een lege regel hoort tekst niet meer bij de vorige lijn
+            continue
+        m = tail.search(raw)
+        if m:
+            try:
+                q, pr, sub = eu_num(m.group(1)), eu_num(m.group(2)), eu_num(m.group(3))
+            except ValueError:
+                q = pr = sub = None
+            if q is not None and q > 0 and abs(q * pr - sub) <= max(0.02, sub * 0.005):
+                left = raw[:m.start()]
+                cm = code_re.match(left)
+                code = cm.group(1).strip() if cm else ""
+                rest = left[cm.end():] if cm else left
+                desc = re.split(r"\s{2,}", rest.strip())[0] if rest.strip() else ""
+                if not code:  # zonder sjabloon: eerste woord met cijfers als code
+                    w = desc.split(" ", 1)
+                    if w and re.search(r"\d", w[0]) and len(w) > 1:
+                        code, desc = w[0], w[1]
+                cur = {"code": code, "desc": desc, "qty": q, "price": pr, "subtotal": sub}
+                lines.append(cur)
+                continue
+            # aantal staat soms los op de lijn eronder (bv. "20,00" en "Stuk(s)")
+        # vervolg van de omschrijving: tekst links, zonder getallenblok
+        if cur and raw.startswith(" ") and not code_re.match(raw):
+            txt = re.split(r"\s{2,}", raw.strip())[0]
+            if txt and len(raw) - len(raw.lstrip()) < 4 and not re.match(r"^(Stuk|stuks?|pcs|Excl|Totaal|BTW|Gebruik)", txt, re.I):
+                cur["desc"] = (cur["desc"] + " " + txt).strip()
+                continue
+    head["lines"] = lines
+    s_ = round(sum(l["subtotal"] for l in lines), 2)
+    head["sum"] = s_
+    head["sum_ok"] = head["total"] is not None and abs(s_ - head["total"]) < 0.05
+    return head
+
+
+def suggest_products(db, desc, n=3):
+    t = tokens(desc)
+    if not t:
+        return []
+    best = []
+    for p in rows(db.execute("SELECT p.id, p.name, p.color, g.name AS group_name FROM products p JOIN groups g ON g.id=p.group_id WHERE p.active=1")):
+        pt = tokens(p["name"] + " " + p["color"])
+        if not pt:
+            continue
+        sc = len(t & pt) / len(t | pt)
+        if sc >= 0.25:
+            best.append((sc, p))
+    best.sort(key=lambda x: -x[0])
+    return [{"id": p["id"], "label": f"{p['name']} {p['color']}".strip() + f" ({p['group_name']})", "score": round(sc, 2)} for sc, p in best[:n]]
+
+
+def purchase_preview(db, name, data_b64):
+    raw = base64.b64decode(data_b64.split(",")[-1])
+    if not raw.startswith(b"%PDF"):
+        raise RuntimeError("Dit is geen PDF-bestand")
+    text = pdf_text(raw)
+    if len(text.strip()) < 20:
+        raise RuntimeError("In deze PDF staat geen leesbare tekst (waarschijnlijk een scan). Die kan niet ingelezen worden.")
+    inv = parse_invoice(text)
+    if not inv["lines"]:
+        raise RuntimeError("Er werden geen factuurlijnen gevonden. Stuur deze factuur naar Dave om een sjabloon voor deze leverancier te maken.")
+    sup = inv["supplier"]
+    inv["file_name"] = name
+    inv["duplicate"] = bool(db.execute("SELECT 1 FROM purchase_docs WHERE supplier=? AND number=?", (sup, inv["number"])).fetchone()) if inv["number"] else False
+    inv["default_group"] = int(get_setting(db, "supplier_group:" + sup, "0") or 0) or None
+    for l in inv["lines"]:
+        pid = None
+        how = ""
+        if l["code"]:
+            r = db.execute("SELECT product_id FROM supplier_codes WHERE supplier=? AND code=?", (sup, l["code"])).fetchone()
+            if r:
+                pid, how = r[0], "eerder gekoppeld"
+            else:
+                r = db.execute("SELECT id FROM products WHERE active=1 AND (code=? OR ean=?)", (l["code"], l["code"])).fetchone()
+                if r:
+                    pid, how = r[0], "zelfde code"
+        if pid:
+            p = db.execute("SELECT p.name, p.color, p.purchase_price, g.name AS g FROM products p JOIN groups g ON g.id=p.group_id WHERE p.id=?", (pid,)).fetchone()
+            l["match"] = {"id": pid, "label": f"{p['name']} {p['color']}".strip() + f" ({p['g']})", "how": how, "old_price": p["purchase_price"]}
+        else:
+            l["match"] = None
+            l["suggestions"] = suggest_products(db, l["desc"])
+    return inv
+
+
+def purchase_apply(db, b):
+    sup, number = b["supplier"].strip(), (b.get("number") or "").strip()
+    d = b.get("date") or date.today().isoformat()
+    make_backup(db, "voor-aankoopfactuur")
+    upd_price = bool(b.get("update_prices", True))
+    res = {"in": 0, "nieuw": 0, "overgeslagen": 0}
+    groups_used, made = set(), {}
+    for l in b["lines"]:
+        act = l.get("action")
+        if act == "skip":
+            res["overgeslagen"] += 1
+            continue
+        if act == "new" and l.get("code") and l["code"] in made:
+            act, l["product_id"] = "link", made[l["code"]]  # zelfde code twee keer op de factuur: één artikel
+        if act == "new":
+            gid = int(l["group_id"])
+            if gid < 0:  # nieuwe groep met de naam van de leverancier
+                gid = ensure_group(db, sup)
+            groups_used.add(gid)
+            pid = db.execute("INSERT INTO products(group_id,name,color,code,purchase_price,sort,note) VALUES(?,?,?,?,?,9999,?)",
+                             (gid, l["desc"][:120], "", l.get("code", ""), float(l["price"]), f"Aangemaakt uit factuur {sup} {number}")).lastrowid
+            if l.get("code"):
+                made[l["code"]] = pid
+            res["nieuw"] += 1
+        else:
+            pid = int(l["product_id"])
+            if upd_price and float(l["price"]) > 0:
+                db.execute("UPDATE products SET purchase_price=? WHERE id=?", (float(l["price"]), pid))
+        if l.get("code"):
+            db.execute("INSERT OR REPLACE INTO supplier_codes VALUES(?,?,?)", (sup, l["code"], pid))
+        db.execute("INSERT INTO movements(product_id,date,qty,kind,note) VALUES(?,?,?,?,?)",
+                   (pid, d, float(l["qty"]), "in", f"Aankoopfactuur {sup} {number}".strip()))
+        res["in"] += 1
+    if len(groups_used) == 1:
+        db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", ("supplier_group:" + sup, str(groups_used.pop())))
+    db.execute("INSERT INTO purchase_docs(supplier,number,date,total,lines,file_name) VALUES(?,?,?,?,?,?)",
+               (sup, number, d, b.get("total"), res["in"], b.get("file_name", "")))
+    db.commit()
+    return res
 
 
 # ---------------------------------------------------------------- dashboard
@@ -968,6 +1192,13 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True}
         if m == "GET" and path == "/api/dashboard":
             return dashboard(db, g)
+        if m == "POST" and path == "/api/purchase/parse":
+            b = self.body()
+            return purchase_preview(db, b.get("name", ""), b["data"])
+        if m == "POST" and path == "/api/purchase/apply":
+            return purchase_apply(db, self.body())
+        if m == "GET" and path == "/api/purchase/docs":
+            return rows(db.execute("SELECT * FROM purchase_docs ORDER BY id DESC LIMIT 50"))
         if m == "POST" and path == "/api/shortcut":
             return make_shortcut(db)
         if m == "GET" and path == "/api/tabs":

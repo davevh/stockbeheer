@@ -1,6 +1,6 @@
 {
-  "version": "1.7.0",
-  "notes": "Snelkoppeling op het bureaublad (Back-up & instellingen): start zonder zwart venster",
-  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.7.0.zip",
-  "sha256": "ff0d974a6cb8e0a56ebeca8f73d17245c14a4b6103652131677f1d511bc27a78"
+  "version": "1.8.0",
+  "notes": "Nieuw tabblad Aankoopfacturen: PDF van een leverancier inlezen en de stock automatisch bijwerken",
+  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.8.0.zip",
+  "sha256": "47f447f894cf9b83abca7c756ec962b7bcfe6ae57086494b31529ebae8d2c0fa"
 }

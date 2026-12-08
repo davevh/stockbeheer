@@ -1,6 +1,6 @@
 {
-  "version": "1.11.0",
-  "notes": "Inventaris tellen: tellijst afdrukken om door het magazijn te lopen, tellijst als Excel en ingevulde tellijst inlezen; Stock, Kwartaal en Lage stock exporteren nu als echte Excel",
-  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.11.0.zip",
-  "sha256": "70f824a442231a48559fdf89aa1c01eb0cb0245359450147630f60bc71efd241"
+  "version": "1.11.1",
+  "notes": "Tellijst maken: keuze tussen PDF (afdrukken) en Excel, voor één groep of alle groepen",
+  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.11.1.zip",
+  "sha256": "03f079dd8f87e5a5909da16dbf47baf34aebe5317d9f7490a91427bc9ff69b9b"
 }

@@ -10,7 +10,7 @@ import base64, csv, hashlib, re, io, json, os, shutil, subprocess, sys, socket, 
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.11.0"
+VERSION = "1.11.1"
 # Waar het programma naar updates kijkt (GitHub). Leeg = geen automatische updates.
 UPDATE_MANIFEST = os.environ.get("UPDATE_MANIFEST", "https://raw.githubusercontent.com/davevh/stockbeheer/main/update.json")
 UPDATE_FILES = ("app.py", "start.bat", "static/index.html")  # alleen deze bestanden mag een update vervangen

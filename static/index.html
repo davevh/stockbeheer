@@ -337,9 +337,7 @@ async function vCount(){
   $('#bar').innerHTML = `<h1>Inventaris tellen<small>${esc(g.name)}</small></h1>
     <label class="chk"><input type="checkbox" ${S.instock?'checked':''} onchange="S.instock=this.checked;vCount()"> Alleen artikels met stock</label>
     <span class="note">Telling op</span><input id="cd" type="date" class="btn" value="${S.cdate||today()}" onchange="S.cdate=this.value">
-    <a class="btn" href="#" onclick="this.href='/api/count/sheet.xlsx?group=${S.group}&instock=${S.instock?1:0}&date='+$('#cd').value">Tellijst (Excel)</a>
-    <button class="btn pri" onclick="window.open('/tellijst?group=${S.group}&instock=${S.instock?1:0}&date='+$('#cd').value,'_blank')">Tellijst afdrukken</button>
-    <button class="btn" onclick="window.open('/tellijst?instock=${S.instock?1:0}&date='+$('#cd').value,'_blank')">Alle groepen afdrukken</button>
+    <button class="btn pri" onclick="countSheetDialog()">Tellijst maken…</button>
     <input type="file" id="cfile" accept=".xlsx" style="display:none" onchange="importCount(this)">
     <button class="btn" onclick="$('#cfile').click()">Ingevulde tellijst inlezen…</button>
     <button class="btn" onclick="saveCount()">Telling verwerken</button>`;
@@ -350,6 +348,25 @@ async function vCount(){
      <td class="r"><input class="cell" data-id="${p.id}" data-old="${p.stock}" type="number" oninput="cdiff(this)"></td><td class="r" id="d${p.id}"></td></tr>`).join('')}</tbody></table>`;
 }
 function cdiff(i){ const d=i.value===''?null:(+i.value - +i.dataset.old); i.classList.toggle('changed',d!==null&&d!==0); $('#d'+i.dataset.id).innerHTML = d===null||d===0?'':(d>0?'+':'')+nf.format(d); }
+function countSheetDialog(){
+  const g=grp();
+  modal(`<h2>Tellijst maken</h2><div class="body">
+    <div class="f"><label>Welke artikels?</label>
+      <label class="chk"><input type="radio" name="csg" value="${S.group}" checked> Enkel ${esc(g.name||'deze groep')}</label>
+      <label class="chk"><input type="radio" name="csg" value=""> Alle productgroepen</label></div>
+    <div class="f"><label>&nbsp;</label><label class="chk"><input type="checkbox" id="csstock" ${S.instock?'checked':''}> Alleen artikels met stock</label></div>
+    <div class="f"><label>Formaat</label>
+      <label class="chk"><input type="radio" name="csf" value="pdf" checked> PDF / afdrukken: om met pen door het magazijn te lopen</label>
+      <label class="chk"><input type="radio" name="csf" value="xlsx"> Excel: om op de laptop in te vullen en daarna in te lezen</label></div>
+    <p class="note">Bij PDF opent de lijst in een nieuw venster: kies daar <b>Afdrukken</b>, of <b>Opslaan als PDF</b> als printer.</p></div>
+    <div class="foot"><button class="btn" onclick="close_()">Annuleren</button><button class="btn pri" onclick="countSheetGo()">Maken</button></div>`);
+}
+function countSheetGo(){
+  const g=document.querySelector('input[name=csg]:checked').value, f=document.querySelector('input[name=csf]:checked').value;
+  const q=`group=${g}&instock=${$('#csstock').checked?1:0}&date=${$('#cd').value}`;
+  close_();
+  if(f==='pdf') window.open('/tellijst?'+q,'_blank'); else location.href='/api/count/sheet.xlsx?'+q;
+}
 function importCount(input){
   const f=input.files[0]; if(!f) return; input.value='';
   const r=new FileReader(); r.onload=async()=>{

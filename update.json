@@ -1,6 +1,6 @@
 {
-  "version": "1.8.1",
-  "notes": "Aankoopfacturen: beter lezen van buitenlandse facturen (Engelse en Duitse schrijfwijze van bedragen en kolommen)",
-  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.8.1.zip",
-  "sha256": "9dc5b97fb4c212fe5374c3721ccaed9d8d6e5e178c87a7b427de5f5911bdb849"
+  "version": "1.9.0",
+  "notes": "Nieuw tabblad Inventarislijst: stock en waarde op een datum (bv. 31/12) als Excel of PDF voor je boekhouder",
+  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.9.0.zip",
+  "sha256": "a37b406a058d360963d3b017cc8a3781f6363b8bdbdfc8e6a3413dbee4cb4b0f"
 }

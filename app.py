@@ -10,7 +10,7 @@ import base64, csv, hashlib, re, io, json, os, shutil, subprocess, sys, socket, 
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.8.1"
+VERSION = "1.9.0"
 # Waar het programma naar updates kijkt (GitHub). Leeg = geen automatische updates.
 UPDATE_MANIFEST = os.environ.get("UPDATE_MANIFEST", "https://raw.githubusercontent.com/davevh/stockbeheer/main/update.json")
 UPDATE_FILES = ("app.py", "start.bat", "static/index.html")  # alleen deze bestanden mag een update vervangen
@@ -455,6 +455,146 @@ def to_csv(header, data):
     for r in data:
         w.writerow([fmt(v) for v in r])
     return buf.getvalue().encode("utf-8")
+
+
+# ---------------------------------------------------------------- inventarislijst
+def inventory(db, peildatum, group_ids=None, skip_zero=True):
+    sql = """SELECT p.id, p.name, p.color, p.code, p.purchase_price, g.name AS group_name, g.sort AS gsort, p.sort,
+                    COALESCE((SELECT SUM(qty) FROM movements m WHERE m.product_id=p.id AND m.date<=?),0) AS qty
+             FROM products p JOIN groups g ON g.id=p.group_id WHERE p.active=1"""
+    args = [peildatum]
+    if group_ids:
+        sql += f" AND p.group_id IN ({','.join('?' * len(group_ids))})"
+        args += [int(x) for x in group_ids]
+    sql += " ORDER BY g.sort, g.name, p.sort, p.name, p.color"
+    out, cur = [], None
+    for r in rows(db.execute(sql, args)):
+        if skip_zero and abs(r["qty"]) < 1e-9:
+            continue
+        if not cur or cur["name"] != r["group_name"]:
+            cur = {"name": r["group_name"], "items": [], "qty": 0, "value": 0}
+            out.append(cur)
+        v = round(r["qty"] * (r["purchase_price"] or 0), 2)
+        cur["items"].append({"name": r["name"], "color": r["color"], "code": r["code"], "qty": r["qty"],
+                             "price": r["purchase_price"] or 0, "value": v})
+        cur["qty"] += r["qty"]
+        cur["value"] = round(cur["value"] + v, 2)
+    return {"date": peildatum, "company": get_setting(db, "company_name", "Luyten Import"), "groups": out,
+            "total": round(sum(g["value"] for g in out), 2), "qty": sum(g["qty"] for g in out),
+            "n": sum(len(g["items"]) for g in out), "negative": sum(1 for g in out for i in g["items"] if i["qty"] < 0)}
+
+
+def xml_esc(t):
+    return str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def make_xlsx(sheet_rows, widths, title="Blad1"):
+    """Klein Excel-bestand zonder extra pakketten. Cel = waarde of (waarde, stijl): 1 vet, 2 euro, 3 vet+euro, 4 aantal, 5 vet+aantal, 6 titel."""
+    def col(i):
+        s = ""
+        i += 1
+        while i:
+            i, r = divmod(i - 1, 26)
+            s = chr(65 + r) + s
+        return s
+    xr = []
+    for ri, row in enumerate(sheet_rows, 1):
+        cells = []
+        for ci, c in enumerate(row):
+            v, st = (c if isinstance(c, tuple) else (c, 0))
+            if v is None or v == "":
+                if st:
+                    cells.append(f'<c r="{col(ci)}{ri}" s="{st}"/>')
+                continue
+            ref = f"{col(ci)}{ri}"
+            if isinstance(v, (int, float)):
+                cells.append(f'<c r="{ref}" s="{st}"><v>{v}</v></c>')
+            else:
+                cells.append(f'<c r="{ref}" s="{st}" t="inlineStr"><is><t xml:space="preserve">{xml_esc(v)}</t></is></c>')
+        xr.append(f'<row r="{ri}">{"".join(cells)}</row>')
+    cols = "".join(f'<col min="{i+1}" max="{i+1}" width="{w}" customWidth="1"/>' for i, w in enumerate(widths))
+    sheet = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+             f'<sheetViews><sheetView workbookViewId="0"><pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
+             f'<cols>{cols}</cols><sheetData>{"".join(xr)}</sheetData>'
+             '<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/>'
+             '<pageSetup orientation="portrait" fitToWidth="1" fitToHeight="0"/></worksheet>')
+    styles = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+              '<numFmts count="2"><numFmt numFmtId="164" formatCode="#,##0.00 &quot;€&quot;"/><numFmt numFmtId="165" formatCode="#,##0.##"/></numFmts>'
+              '<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="14"/><name val="Calibri"/></font></fonts>'
+              '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
+              '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+              '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+              '<cellXfs count="7">'
+              '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+              '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
+              '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+              '<xf numFmtId="164" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/>'
+              '<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+              '<xf numFmtId="165" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/>'
+              '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>'
+              '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>')
+    files = {
+        "[Content_Types].xml": '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>',
+        "_rels/.rels": '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+        "xl/workbook.xml": f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="{xml_esc(title[:31])}" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        "xl/_rels/workbook.xml.rels": '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>',
+        "xl/worksheets/sheet1.xml": sheet, "xl/styles.xml": styles,
+    }
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for n, c in files.items():
+            z.writestr(n, c)
+    return buf.getvalue()
+
+
+def nl_date(iso):
+    y, m, d = iso.split("-")
+    return f"{d}/{m}/{y}"
+
+
+def inventory_xlsx(inv):
+    r = [[(f"Inventaris op {nl_date(inv['date'])}" + (f" – {inv['company']}" if inv["company"] else ""), 6)],
+         [f"Gewaardeerd aan de laatst gekende aankoopprijs · gemaakt op {datetime.now():%d/%m/%Y %H:%M}"], [],
+         [("Productgroep", 1), ("Artikel", 1), ("Kleur", 1), ("Code", 1), ("Aantal", 1), ("Aankoopprijs", 1), ("Waarde", 1)]]
+    for g in inv["groups"]:
+        for i in g["items"]:
+            r.append([g["name"], i["name"], i["color"], i["code"], (i["qty"], 4), (i["price"], 2), (i["value"], 3 if i["qty"] < 0 else 2)])
+        r.append([(f"Totaal {g['name']}", 1), "", "", "", (g["qty"], 5), "", (g["value"], 3)])
+        r.append([])
+    r.append([("TOTAAL INVENTARIS", 1), "", "", "", (inv["qty"], 5), "", (inv["total"], 3)])
+    return make_xlsx(r, [22, 34, 14, 14, 10, 14, 15], "Inventaris")
+
+
+def inventory_print_html(inv):
+    e = xml_esc
+    eur = lambda v: f"€ {v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    q = lambda v: (f"{v:,.2f}".rstrip("0").rstrip(".") if v != int(v) else f"{int(v):,}").replace(",", ".")
+    body = []
+    for g in inv["groups"]:
+        body.append(f'<tr class="g"><td colspan="6">{e(g["name"])}</td></tr>')
+        for i in g["items"]:
+            body.append(f'<tr{" class=neg" if i["qty"] < 0 else ""}><td>{e(i["name"])}</td><td>{e(i["color"])}</td><td>{e(i["code"])}</td>'
+                        f'<td class=r>{q(i["qty"])}</td><td class=r>{eur(i["price"])}</td><td class=r>{eur(i["value"])}</td></tr>')
+        body.append(f'<tr class="st"><td colspan="3">Totaal {e(g["name"])}</td><td class=r>{q(g["qty"])}</td><td></td><td class=r>{eur(g["value"])}</td></tr>')
+    summary = "".join(f'<tr><td>{e(g["name"])}</td><td class=r>{len(g["items"])}</td><td class=r>{q(g["qty"])}</td><td class=r>{eur(g["value"])}</td></tr>' for g in inv["groups"])
+    return f"""<!DOCTYPE html><html lang="nl"><head><meta charset="utf-8"><title>Inventaris {nl_date(inv['date'])}</title><style>
+body{{font:11px/1.4 "Segoe UI",system-ui,sans-serif;color:#1d2321;margin:24px}} h1{{font-size:18px;margin:0}} .sub{{color:#6b7370;margin:2px 0 14px}}
+table{{width:100%;border-collapse:collapse;margin-bottom:14px}} th{{text-align:left;border-bottom:1.5px solid #1d2321;padding:4px 6px;font-size:10px;text-transform:uppercase;letter-spacing:.4px}}
+td{{padding:3px 6px;border-bottom:1px solid #e3e1da}} .r{{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}}
+tr.g td{{font-weight:700;padding-top:12px;border-bottom:1.5px solid #1d2321}} tr.st td{{font-weight:700;background:#f4f3ef}} tr.neg td{{color:#b23a3a}}
+.tot{{font-size:14px;font-weight:700;text-align:right;margin:6px 0 24px}} .sign{{margin-top:36px;display:flex;gap:60px}} .sign div{{border-top:1px solid #1d2321;width:220px;padding-top:4px;color:#6b7370}}
+@media print{{body{{margin:0}} .noprint{{display:none}} tr{{page-break-inside:avoid}} thead{{display:table-header-group}}}}
+.noprint{{background:#e3f0ea;padding:10px 14px;border-radius:8px;margin-bottom:16px}} button{{font:inherit;padding:6px 12px;cursor:pointer}}
+</style></head><body>
+<div class="noprint">Kies <b>Afdrukken</b> en dan <b>Opslaan als PDF</b> om een PDF te maken. <button onclick="print()">Afdrukken / PDF</button></div>
+<h1>Inventaris op {nl_date(inv['date'])}{(' – ' + e(inv['company'])) if inv['company'] else ''}</h1>
+<div class="sub">Gewaardeerd aan de laatst gekende aankoopprijs · {inv['n']} artikels · gemaakt op {datetime.now():%d/%m/%Y %H:%M}</div>
+<table><thead><tr><th>Productgroep</th><th class=r>Artikels</th><th class=r>Aantal</th><th class=r>Waarde</th></tr></thead><tbody>{summary}
+<tr class="st"><td>Totaal</td><td class=r>{inv['n']}</td><td class=r>{q(inv['qty'])}</td><td class=r>{eur(inv['total'])}</td></tr></tbody></table>
+<table><thead><tr><th>Artikel</th><th>Kleur</th><th>Code</th><th class=r>Aantal</th><th class=r>Aankoopprijs</th><th class=r>Waarde</th></tr></thead><tbody>{''.join(body)}</tbody></table>
+<div class="tot">Totale inventariswaarde: {eur(inv['total'])}</div>
+<div class="sign"><div>Datum</div><div>Handtekening</div></div>
+<script>setTimeout(()=>print(),600)</script></body></html>""".encode("utf-8")
 
 
 # ---------------------------------------------------------------- aankoopfacturen (PDF)
@@ -1101,6 +1241,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(200, f.read(), "text/html; charset=utf-8")
             with LOCK:
                 res = self.api(method, u.path, qs, db)
+            if isinstance(res, tuple) and res[0] == "html":
+                return self.send(200, res[1], "text/html; charset=utf-8")
+            if isinstance(res, tuple) and res[0] == "xlsx":
+                return self.send(200, res[2], "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                 {"Content-Disposition": f'attachment; filename="{res[1]}"'})
             if isinstance(res, tuple):
                 return self.send(200, res[1], "text/csv; charset=utf-8",
                                  {"Content-Disposition": f'attachment; filename="{res[0]}"'})
@@ -1222,6 +1367,14 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True}
         if m == "GET" and path == "/api/dashboard":
             return dashboard(db, g)
+        if m == "GET" and path in ("/api/inventory", "/api/inventory.xlsx", "/inventaris"):
+            inv = inventory(db, qs.get("date") or f"{date.today().year}-12-31",
+                            [x for x in qs.get("groups", "").split(",") if x], qs.get("skipzero", "1") == "1")
+            if path == "/api/inventory":
+                return inv
+            if path == "/inventaris":
+                return ("html", inventory_print_html(inv))
+            return ("xlsx", f"Inventaris_{inv['date']}.xlsx", inventory_xlsx(inv))
         if m == "POST" and path == "/api/purchase/parse":
             b = self.body()
             return purchase_preview(db, b.get("name", ""), b["data"])

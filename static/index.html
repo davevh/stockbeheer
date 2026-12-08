@@ -138,6 +138,7 @@ details{margin-top:8px}summary{cursor:pointer;font-weight:500;padding:4px 0}
     <button data-v="prices">Prijzen</button>
     <button data-v="count">Inventaris tellen</button>
     <button data-v="low">Lage stock</button>
+    <button data-v="inv">Inventarislijst</button>
     <button data-v="purchase">Aankoopfacturen</button>
     <button data-v="onfact">Import uit onFact</button>
     <button data-v="settings">Back-up &amp; instellingen</button>
@@ -190,7 +191,7 @@ document.querySelector('.content').addEventListener('scroll',()=>{ const v=$('#v
 async function render(){
   $('#vtip').style.opacity=0;
   $('#stats').innerHTML=''; $('#warn').innerHTML=''; $('#view').style.background=''; $('#view').style.border='';
-  ({purchase:vPurchase, dash:vDash, stock:vStock, quarter:vQuarter, prices:vPrices, count:vCount, low:vLow, onfact:vOnfact, settings:vSettings})[S.view]();
+  ({inv:vInv, purchase:vPurchase, dash:vDash, stock:vStock, quarter:vQuarter, prices:vPrices, count:vCount, low:vLow, onfact:vOnfact, settings:vSettings})[S.view]();
   checkBackup();
 }
 
@@ -732,6 +733,33 @@ async function pfApply(){
   const r=await api('/api/purchase/apply',{body:{supplier:v.supplier, number:v.number, date:v.date, total:v.total, file_name:v.file_name, update_prices:v.update_prices, lines}});
   toast(`Ingeboekt: ${r.in} lijnen${r.nieuw?`, ${r.nieuw} nieuwe artikels`:''}${r.overgeslagen?`, ${r.overgeslagen} overgeslagen`:''}`);
   PF.inv=null; await loadGroups(); render();
+}
+
+
+/* ------------- INVENTARISLIJST ------------- */
+const IV = {date:`${new Date().getFullYear()}-12-31`, skip:true, off:{}};
+function ivQuery(){ const g=S.groups.filter(x=>!IV.off[x.id]).map(x=>x.id); return `date=${IV.date}&skipzero=${IV.skip?1:0}&groups=${g.length===S.groups.length?'':g.join(',')}`; }
+async function vInv(){
+  const y=new Date().getFullYear(), td=today();
+  $('#bar').innerHTML = `<h1>Inventarislijst<small>stock en waarde op een datum, voor je boekhouder</small></h1>
+    <a class="btn" href="/api/inventory.xlsx?${ivQuery()}">Excel downloaden</a>
+    <button class="btn pri" onclick="window.open('/inventaris?${ivQuery()}','_blank')">Afdrukken / PDF</button>`;
+  const d = await api('/api/inventory?'+ivQuery());
+  $('#stats').innerHTML = `<div class="stat"><div>Inventariswaarde</div><b>${eur.format(d.total)}</b></div>
+    <div class="stat"><div>Artikels</div><b>${nf.format(d.n)}</b></div><div class="stat"><div>Aantal stuks</div><b>${nf.format(d.qty)}</b></div>`;
+  $('#warn').innerHTML = d.negative?`<div class="warnbox" style="margin-top:14px">${d.negative} artikel(s) staan op een negatieve stock op deze datum (in het rood in de lijst). Kijk die na voor je de lijst aan je boekhouder geeft.</div>`:'';
+  const dd = (v,l)=>`<button class="btn sm ${IV.date===v?'pri':''}" onclick="IV.date='${v}';vInv()">${l}</button>`;
+  $('#view').innerHTML = `<div class="section"><div class="row2" style="grid-template-columns:1fr 2fr;align-items:end">
+      <div class="f" style="margin:0"><label>Peildatum</label><input type="date" value="${IV.date}" onchange="IV.date=this.value;vInv()"></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">${dd(`${y}-12-31`,`31/12/${y}`)}${dd(`${y-1}-12-31`,`31/12/${y-1}`)}${dd(td,'Vandaag')}</div></div>
+    <div style="margin-top:12px;display:flex;gap:14px;flex-wrap:wrap">${S.groups.map(g=>`<label class="chk"><input type="checkbox" ${IV.off[g.id]?'':'checked'} onchange="IV.off[${g.id}]=!this.checked;vInv()"> ${esc(g.name)}</label>`).join('')}</div>
+    <label class="chk" style="margin-top:8px"><input type="checkbox" ${IV.skip?'checked':''} onchange="IV.skip=this.checked;vInv()"> Artikels zonder stock weglaten</label>
+    <p class="note" style="margin:10px 0 0">De stock op de peildatum wordt berekend uit alle boekingen tot en met die dag; de waarde aan de laatst gekende aankoopprijs. Tip: tel eerst je stock na in "Inventaris tellen" met dezelfde datum.</p></div>
+    <table><thead><tr><th>Productgroep</th><th class="r">Artikels</th><th class="r">Aantal</th><th class="r">Waarde</th></tr></thead><tbody>
+    ${d.groups.map((g,i)=>`<tr><td><span class="link" onclick="document.getElementById('ivg${i}').open=!document.getElementById('ivg${i}').open">${esc(g.name)}</span></td><td class="r">${g.items.length}</td><td class="r">${nf.format(g.qty)}</td><td class="r">${eur.format(g.value)}</td></tr>`).join('')}
+    <tr><td><b>Totaal</b></td><td class="r"><b>${nf.format(d.n)}</b></td><td class="r"><b>${nf.format(d.qty)}</b></td><td class="r"><b>${eur.format(d.total)}</b></td></tr></tbody></table>
+    ${d.groups.map((g,i)=>`<details id="ivg${i}" class="section" style="margin:0"><summary>${esc(g.name)} — ${eur.format(g.value)}</summary><table class="hist"><thead><tr><th>Artikel</th><th>Kleur</th><th>Code</th><th class="r">Aantal</th><th class="r">Aankoopprijs</th><th class="r">Waarde</th></tr></thead><tbody>
+      ${g.items.map(it=>`<tr style="${it.qty<0?'color:var(--red)':''}"><td>${esc(it.name)}</td><td>${esc(it.color)}</td><td>${esc(it.code)}</td><td class="r">${nf.format(it.qty)}</td><td class="r">${eur.format(it.price)}</td><td class="r">${eur.format(it.value)}</td></tr>`).join('')}</tbody></table></details>`).join('')}`;
 }
 
 async function checkBackup(){

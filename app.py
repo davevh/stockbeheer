@@ -10,7 +10,7 @@ import base64, csv, hashlib, re, io, json, os, shutil, subprocess, sys, socket, 
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.8.0"
+VERSION = "1.8.1"
 # Waar het programma naar updates kijkt (GitHub). Leeg = geen automatische updates.
 UPDATE_MANIFEST = os.environ.get("UPDATE_MANIFEST", "https://raw.githubusercontent.com/davevh/stockbeheer/main/update.json")
 UPDATE_FILES = ("app.py", "start.bat", "static/index.html")  # alleen deze bestanden mag een update vervangen
@@ -505,13 +505,30 @@ def pdf_text(data):
 
 
 def eu_num(t):
-    t = t.replace("€", "").replace(" ", "").strip()
-    if "," in t:
-        t = t.replace(".", "").replace(",", ".")
+    """Getal uit Belgische (1.234,56) of Engelse (1,234.56) schrijfwijze."""
+    t = re.sub(r"[€\s]|EUR", "", t).strip()
+    if "," in t and "." in t:
+        if t.rfind(",") > t.rfind("."):
+            t = t.replace(".", "").replace(",", ".")
+        else:
+            t = t.replace(",", "")
+    elif "," in t:
+        t = t.replace(",", ".") if t.count(",") == 1 else t.replace(",", "")
+    elif t.count(".") > 1:
+        t = t.replace(".", "")
     return float(t)
 
 
-NUM = r"\d+(?:\.\d{3})*(?:,\d+)?|\d+(?:\.\d+)?"
+def num_options(t):
+    """Alle zinnige lezingen van een getal: '1,000' kan 1 of 1000 zijn."""
+    opts = {eu_num(t)}
+    for sep in ",.":
+        if t.count(sep) == 1 and len(t.split(sep)[1]) == 3 and ("," + ".").replace(sep, "") not in t:
+            opts.add(float(t.replace(sep, "")))
+    return opts
+
+
+NUM = r"\d+(?:[.,]\d+)*"
 # Leveranciers met een vast sjabloon. Een nieuwe leverancier: stuur Dave een voorbeeldfactuur.
 TEMPLATES = [
     {"supplier": "Moto Master Europe BV", "detect": "Moto Master Europe",
@@ -532,19 +549,20 @@ def parse_invoice(text):
             return default
         m = re.search(pat, text, re.I)
         return m.group(1).strip() if m else default
-    head["number"] = grab("number", "", r"(?:factuur\s*(?:nummer|nr\.?)|invoice\s*(?:number|no\.?))\s*[:#]?\s*([A-Z0-9][\w\-/]+)")
-    d = grab("date", "", r"(?:factuurdatum|datum|invoice date|date)\s*[:]?\s*(\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})")
+    head["number"] = grab("number", "", r"(?:factuur\s*(?:nummer|nr\.?)|invoice\s*(?:number|no\.?|nr\.?|#)|rechnungs?\s*(?:nummer|nr\.?))\s*[:#.]?\s*([A-Z0-9][\w\-/]+)")
+    d = grab("date", "", r"(?:factuurdatum|datum|invoice date|rechnungsdatum|date)\s*[:]?\s*(\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})")
     m = re.match(r"(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})", d or "")
     if m:
         y = int(m.group(3)); y = y + 2000 if y < 100 else y
         head["date"] = f"{y:04d}-{int(m.group(2)):02d}-{int(m.group(1)):02d}"
     else:
         head["date"] = date.today().isoformat()
-    tot = grab("total", None, r"(?:totaal\s*excl\.?\s*btw|excl\.?\s*btw|subtotaal|netto)\s*[:]?\s*€?\s*(" + NUM + ")")
+    tot = grab("total", None, r"(?:totaal\s*excl\.?\s*btw|excl\.?\s*btw|subtotaal|netto|sub\s*-?total|net\s*amount|total\s*excl\.?\s*vat|nettobetrag|zwischensumme)\s*[:]?\s*(?:€|EUR)?\s*(" + NUM + ")")
     head["total"] = eu_num(tot) if tot else None
     code_re = re.compile((tpl or {}).get("code") or r"^\s*\[([^\]]+)\]\s*")
     # aantal [eenheid] prijs [€] subtotaal  aan het einde van een lijn; aantal x prijs moet het subtotaal geven
-    tail = re.compile(r"(" + NUM + r")\s*(?:[A-Za-z()]{1,10}\s+)?(?:€\s*)?(" + NUM + r")\s+(?:€\s*)?(" + NUM + r")\s*$")
+    cur_ = r"(?:€|EUR)?\s*"
+    tail = re.compile(r"(" + NUM + r")\s*(?:[A-Za-z()]{1,10}\s+)?" + cur_ + r"(" + NUM + r")\s*(?:€|EUR)?\s+" + cur_ + r"(" + NUM + r")\s*(?:€|EUR)?\s*$")
     lines, cur = [], None
     rows_ = text.splitlines()
     for i, raw in enumerate(rows_):
@@ -553,20 +571,32 @@ def parse_invoice(text):
             continue
         m = tail.search(raw)
         if m:
+            q = pr = sub = None
             try:
-                q, pr, sub = eu_num(m.group(1)), eu_num(m.group(2)), eu_num(m.group(3))
+                for q_ in num_options(m.group(1)):
+                    for p_ in num_options(m.group(2)):
+                        for s_ in num_options(m.group(3)):
+                            if q_ > 0 and abs(q_ * p_ - s_) <= max(0.02, s_ * 0.005):
+                                q, pr, sub = q_, p_, s_
             except ValueError:
-                q = pr = sub = None
-            if q is not None and q > 0 and abs(q * pr - sub) <= max(0.02, sub * 0.005):
+                pass
+            if q is not None:
                 left = raw[:m.start()]
                 cm = code_re.match(left)
                 code = cm.group(1).strip() if cm else ""
                 rest = left[cm.end():] if cm else left
-                desc = re.split(r"\s{2,}", rest.strip())[0] if rest.strip() else ""
-                if not code:  # zonder sjabloon: eerste woord met cijfers als code
-                    w = desc.split(" ", 1)
-                    if w and re.search(r"\d", w[0]) and len(w) > 1:
-                        code, desc = w[0], w[1]
+                chunks = [c for c in re.split(r"\s{2,}", rest.strip()) if c] if rest.strip() else []
+                if not code:  # een lijnnummer (1, 2, 3 …) vooraan is geen artikelcode
+                    while len(chunks) > 2 and re.fullmatch(r"\d{1,3}", chunks[0]):
+                        chunks = chunks[1:]
+                desc = chunks[0] if chunks else ""
+                if not code:  # zonder sjabloon: een losse kolom met cijfers vooraan is de artikelcode
+                    if len(chunks) > 1 and " " not in chunks[0] and re.search(r"\d", chunks[0]):
+                        code, desc = chunks[0], chunks[1]
+                    else:
+                        w = desc.split(" ", 1)
+                        if len(w) > 1 and re.search(r"\d", w[0]) and re.search(r"[A-Za-z]", w[1]):
+                            code, desc = w[0], w[1]
                 cur = {"code": code, "desc": desc, "qty": q, "price": pr, "subtotal": sub}
                 lines.append(cur)
                 continue

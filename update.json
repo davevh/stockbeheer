@@ -1,6 +1,6 @@
 {
-  "version": "1.8.0",
-  "notes": "Nieuw tabblad Aankoopfacturen: PDF van een leverancier inlezen en de stock automatisch bijwerken",
-  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.8.0.zip",
-  "sha256": "47f447f894cf9b83abca7c756ec962b7bcfe6ae57086494b31529ebae8d2c0fa"
+  "version": "1.8.1",
+  "notes": "Aankoopfacturen: beter lezen van buitenlandse facturen (Engelse en Duitse schrijfwijze van bedragen en kolommen)",
+  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.8.1.zip",
+  "sha256": "9dc5b97fb4c212fe5374c3721ccaed9d8d6e5e178c87a7b427de5f5911bdb849"
 }

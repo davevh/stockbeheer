@@ -370,6 +370,9 @@ async function vSettings(){
      <button class="btn pri" onclick="$('#logofile').click()">Eigen logo kiezen…</button>
      ${S.brand.logo?`<button class="btn" onclick="resetLogo()">Standaardlogo terugzetten</button>`:''}
      <p class="note">PNG, JPG of SVG, max. 1 MB. Een logo met lichte kleuren of een transparante achtergrond komt het best uit op de donkere balk.</p></div>
+   ${s.windows?`<div class="section"><h3>Snelkoppeling op het bureaublad</h3>
+     <p class="note">Zet een icoon op je bureaublad. Daarmee start Stockbeheer zonder zwart venster; afsluiten doe je met de knop "Afsluiten" linksonder.</p>
+     <button class="btn pri" onclick="makeShortcut()">Snelkoppeling op bureaublad zetten</button></div>`:''}
    <div class="section"><h3>Volgorde van de tabbladen</h3>
      <p class="note">Verschuif de tabbladen met de pijltjes. Het eerste tabblad opent bij het opstarten.</p>
      <div id="taborder">${tabOrderHtml()}</div>
@@ -393,6 +396,7 @@ async function vSettings(){
      <div class="f"><label>API-sleutel ${s.onfact_key_set?'(ingesteld)':''}</label><input id="ok" type="password" placeholder="${s.onfact_key_set?'••••••••':''}"></div></div>
      <button class="btn" onclick="saveSet({onfact_company:$('#oc').value,onfact_key:$('#ok').value})">Opslaan</button> <button class="btn" onclick="ofTest()">Verbinding testen</button> <span id="ofr" class="note"></span></div>`;
 }
+async function makeShortcut(){ const r=await api('/api/shortcut',{body:{}}); toast(`"${r.name}" staat nu op je bureaublad`); }
 async function saveSet(b){ await api('/api/settings',{body:b}); toast('Opgeslagen'); vSettings(); }
 async function backupNow(){ const r=await api('/api/backup',{body:{}}); toast('Back-up gemaakt: '+r.name); vSettings(); }
 async function restore(name){ if(!confirm('Back-up '+name+' terugzetten? Alle wijzigingen daarna gaan verloren (er wordt eerst nog een veiligheidskopie gemaakt).')) return; await api('/api/restore',{body:{name}}); toast('Back-up teruggezet'); await loadGroups(); vSettings(); }

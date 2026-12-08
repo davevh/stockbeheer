@@ -1,6 +1,6 @@
 {
-  "version": "1.6.1",
-  "notes": "Import uit onFact: geen time-out meer bij een trage onFact, met voortgang tijdens het ophalen",
-  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.6.1.zip",
-  "sha256": "22954da69b1b7c0e0d8f3b3ba62dcacced56a27607017eb6bf4a93332cc7250c"
+  "version": "1.7.0",
+  "notes": "Snelkoppeling op het bureaublad (Back-up & instellingen): start zonder zwart venster",
+  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.7.0.zip",
+  "sha256": "ff0d974a6cb8e0a56ebeca8f73d17245c14a4b6103652131677f1d511bc27a78"
 }

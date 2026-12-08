@@ -10,7 +10,7 @@ import base64, csv, hashlib, re, io, json, os, shutil, subprocess, sys, socket, 
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.9.0"
+VERSION = "1.10.0"
 # Waar het programma naar updates kijkt (GitHub). Leeg = geen automatische updates.
 UPDATE_MANIFEST = os.environ.get("UPDATE_MANIFEST", "https://raw.githubusercontent.com/davevh/stockbeheer/main/update.json")
 UPDATE_FILES = ("app.py", "start.bat", "static/index.html")  # alleen deze bestanden mag een update vervangen
@@ -42,6 +42,12 @@ CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS supplier_codes(
   supplier TEXT NOT NULL, code TEXT NOT NULL, product_id INTEGER NOT NULL REFERENCES products(id),
   PRIMARY KEY(supplier, code));
+CREATE TABLE IF NOT EXISTS orders(
+  id INTEGER PRIMARY KEY, supplier TEXT NOT NULL, ref TEXT DEFAULT '', date TEXT, expected TEXT,
+  status TEXT DEFAULT 'open', note TEXT DEFAULT '', created TEXT DEFAULT (datetime('now','localtime')));
+CREATE TABLE IF NOT EXISTS order_lines(
+  id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id), product_id INTEGER NOT NULL REFERENCES products(id),
+  qty REAL NOT NULL, received REAL DEFAULT 0, price REAL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS purchase_docs(
   id INTEGER PRIMARY KEY, supplier TEXT NOT NULL, number TEXT NOT NULL, date TEXT, total REAL,
   lines INTEGER, file_name TEXT, created TEXT DEFAULT (datetime('now','localtime')));
@@ -60,6 +66,8 @@ def connect(path=DB_PATH):
         db.execute("ALTER TABLE products ADD COLUMN ean TEXT DEFAULT ''")
     if "sale_price" not in cols:
         db.execute("ALTER TABLE products ADD COLUMN sale_price REAL")
+    if "supplier" not in [r[1] for r in db.execute("PRAGMA table_info(groups)")]:
+        db.execute("ALTER TABLE groups ADD COLUMN supplier TEXT DEFAULT ''")
     db.commit()
     return db
 
@@ -83,7 +91,9 @@ def rows(cur):
 
 STOCK_SQL = """
 SELECT p.*, g.name AS group_name,
-       COALESCE((SELECT SUM(qty) FROM movements m WHERE m.product_id=p.id),0) AS stock
+       COALESCE((SELECT SUM(qty) FROM movements m WHERE m.product_id=p.id),0) AS stock,
+       COALESCE((SELECT SUM(MAX(l.qty-l.received,0)) FROM order_lines l JOIN orders o ON o.id=l.order_id
+                 WHERE l.product_id=p.id AND o.status='open'),0) AS on_order
 FROM products p JOIN groups g ON g.id=p.group_id WHERE p.active=1
 """
 
@@ -455,6 +465,127 @@ def to_csv(header, data):
     for r in data:
         w.writerow([fmt(v) for v in r])
     return buf.getvalue().encode("utf-8")
+
+
+# ---------------------------------------------------------------- bestellen
+def suppliers(db):
+    names = set()
+    for q in ("SELECT DISTINCT supplier FROM groups", "SELECT DISTINCT supplier FROM supplier_codes",
+              "SELECT DISTINCT supplier FROM purchase_docs", "SELECT DISTINCT supplier FROM orders"):
+        names |= {r[0].strip() for r in db.execute(q) if r[0] and r[0].strip()}
+    return sorted(names, key=str.lower)
+
+
+def product_suppliers(db):
+    """Leverancier per artikel: wat op een aankoopfactuur gekoppeld werd, anders de leverancier van de groep."""
+    out = {r["id"]: (r["supplier"] or "").strip() for r in db.execute("SELECT p.id, g.supplier FROM products p JOIN groups g ON g.id=p.group_id")}
+    for r in db.execute("SELECT product_id, supplier FROM supplier_codes"):
+        out[r[0]] = r[1]
+    return out
+
+
+def supplier_code(db, supplier, pid):
+    r = db.execute("SELECT code FROM supplier_codes WHERE supplier=? AND product_id=? LIMIT 1", (supplier, pid)).fetchone()
+    if r:
+        return r[0]
+    r = db.execute("SELECT code FROM products WHERE id=?", (pid,)).fetchone()
+    return r[0] if r else ""
+
+
+def reorder(db, supplier, months=3.0):
+    ps = product_suppliers(db)
+    ids = [k for k, v in ps.items() if v.lower() == supplier.lower()]
+    if not ids:
+        return []
+    since = date.fromordinal(date.today().toordinal() - 365).isoformat()
+    use = {r[0]: -r[1] for r in db.execute(
+        f"SELECT product_id, SUM(qty) FROM movements WHERE kind='out' AND date>=? AND product_id IN ({','.join('?'*len(ids))}) GROUP BY product_id",
+        [since] + ids)}
+    out = []
+    for p in products(db):
+        if p["id"] not in ids:
+            continue
+        per_month = use.get(p["id"], 0) / 12.0
+        need = per_month * float(months)
+        if p["min_active"]:
+            need = max(need, p["min_stock"])
+        avail = p["stock"] + p["on_order"]
+        sug = max(0, -(-(need - avail) // 1)) if need > avail else 0  # naar boven afronden
+        out.append({"id": p["id"], "name": p["name"], "color": p["color"], "group": p["group_name"],
+                    "code": supplier_code(db, supplier, p["id"]), "stock": p["stock"], "on_order": p["on_order"],
+                    "per_quarter": round(per_month * 3, 1), "min": p["min_stock"] if p["min_active"] else None,
+                    "need": round(need, 1), "suggest": int(sug), "price": p["purchase_price"] or 0})
+    out.sort(key=lambda r: (-r["suggest"], r["group"], r["name"]))
+    return out
+
+
+def order_detail(db, oid):
+    o = db.execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone()
+    if not o:
+        raise RuntimeError("Bestelling niet gevonden")
+    o = dict(o)
+    o["lines"] = rows(db.execute("""SELECT l.*, p.name, p.color, g.name AS group_name FROM order_lines l
+        JOIN products p ON p.id=l.product_id JOIN groups g ON g.id=p.group_id WHERE l.order_id=? ORDER BY g.name, p.name, p.color""", (oid,)))
+    for l in o["lines"]:
+        l["code"] = supplier_code(db, o["supplier"], l["product_id"])
+    o["total"] = round(sum(l["qty"] * (l["price"] or 0) for l in o["lines"]), 2)
+    return o
+
+
+def orders_list(db):
+    out = []
+    for o in rows(db.execute("SELECT * FROM orders ORDER BY CASE status WHEN 'open' THEN 0 ELSE 1 END, date DESC, id DESC LIMIT 200")):
+        t = db.execute("SELECT COUNT(*), COALESCE(SUM(qty),0), COALESCE(SUM(MIN(received,qty)),0), COALESCE(SUM(qty*price),0) FROM order_lines WHERE order_id=?", (o["id"],)).fetchone()
+        o.update({"n": t[0], "qty": t[1], "received": t[2], "total": round(t[3], 2)})
+        out.append(o)
+    return out
+
+
+def receive_on_orders(db, supplier, pid, qty):
+    """Bij een ingeboekte aankoopfactuur: open bestellingen van die leverancier afvinken (oudste eerst)."""
+    left = qty
+    for l in db.execute("""SELECT l.id, l.qty, l.received, l.order_id FROM order_lines l JOIN orders o ON o.id=l.order_id
+                           WHERE o.status='open' AND lower(o.supplier)=lower(?) AND l.product_id=? AND l.received<l.qty
+                           ORDER BY o.date, o.id""", (supplier, pid)).fetchall():
+        if left <= 0:
+            break
+        take = min(left, l[1] - l[2])
+        db.execute("UPDATE order_lines SET received=received+? WHERE id=?", (take, l[0]))
+        left -= take
+        close_if_done(db, l[3])
+
+
+def close_if_done(db, oid):
+    r = db.execute("SELECT COUNT(*) FROM order_lines WHERE order_id=? AND received<qty", (oid,)).fetchone()[0]
+    if r == 0:
+        db.execute("UPDATE orders SET status='ontvangen' WHERE id=? AND status='open'", (oid,))
+
+
+def order_xlsx(o):
+    r = [[(f"Bestelling {o['ref'] or o['id']} – {o['supplier']}", 6)],
+         [f"Datum {nl_date(o['date'])}" + (f" · verwacht {nl_date(o['expected'])}" if o.get("expected") else "")], [],
+         [("Code", 1), ("Artikel", 1), ("Kleur", 1), ("Aantal", 1), ("Prijs", 1), ("Totaal", 1)]]
+    for l in o["lines"]:
+        r.append([l["code"], l["name"], l["color"], (l["qty"], 4), (l["price"] or 0, 2), (round(l["qty"] * (l["price"] or 0), 2), 2)])
+    r += [[], [("Totaal", 1), "", "", (sum(l["qty"] for l in o["lines"]), 5), "", (o["total"], 3)]]
+    return make_xlsx(r, [16, 40, 14, 10, 12, 14], "Bestelling")
+
+
+def order_print_html(o, company):
+    e = xml_esc
+    eur = lambda v: f"€ {v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    q = lambda v: (f"{v:g}").replace(".", ",")
+    rws = "".join(f"<tr><td>{e(l['code'])}</td><td>{e(l['name'])}</td><td>{e(l['color'])}</td><td class=r>{q(l['qty'])}</td><td class=r>{eur(l['price'] or 0)}</td><td class=r>{eur(l['qty']*(l['price'] or 0))}</td></tr>" for l in o["lines"])
+    return f"""<!DOCTYPE html><html lang="nl"><head><meta charset="utf-8"><title>Bestelling {e(o['ref'] or o['id'])}</title><style>
+body{{font:12px/1.45 "Segoe UI",system-ui,sans-serif;color:#1d2321;margin:28px}} h1{{font-size:19px;margin:0 0 4px}} .sub{{color:#6b7370;margin-bottom:16px}}
+table{{width:100%;border-collapse:collapse}} th{{text-align:left;border-bottom:1.5px solid #1d2321;padding:5px 6px;font-size:10.5px;text-transform:uppercase}}
+td{{padding:4px 6px;border-bottom:1px solid #e3e1da}} .r{{text-align:right;white-space:nowrap}} .tot td{{font-weight:700;border-bottom:0}}
+.noprint{{background:#e3f0ea;padding:10px 14px;border-radius:8px;margin-bottom:16px}} @media print{{.noprint{{display:none}} body{{margin:0}}}}
+</style></head><body><div class="noprint">Kies <b>Afdrukken</b> en dan <b>Opslaan als PDF</b> om de bestelling als PDF te bewaren of te mailen. <button onclick="print()">Afdrukken / PDF</button></div>
+<h1>Bestelling {e(o['ref'] or o['id'])}</h1><div class="sub">Van: <b>{e(company)}</b> · Aan: <b>{e(o['supplier'])}</b> · Datum: {nl_date(o['date'])}{(' · Gewenste levering: ' + nl_date(o['expected'])) if o.get('expected') else ''}</div>
+<table><thead><tr><th>Code</th><th>Artikel</th><th>Kleur</th><th class=r>Aantal</th><th class=r>Prijs</th><th class=r>Totaal</th></tr></thead><tbody>{rws}
+<tr class="tot"><td colspan="3">Totaal</td><td class=r>{q(sum(l['qty'] for l in o['lines']))}</td><td></td><td class=r>{eur(o['total'])}</td></tr></tbody></table>
+{('<p>' + e(o['note']) + '</p>') if o.get('note') else ''}<script>setTimeout(()=>print(),600)</script></body></html>""".encode("utf-8")
 
 
 # ---------------------------------------------------------------- inventarislijst
@@ -836,6 +967,7 @@ def purchase_apply(db, b):
             db.execute("INSERT OR REPLACE INTO supplier_codes VALUES(?,?,?)", (sup, l["code"], pid))
         db.execute("INSERT INTO movements(product_id,date,qty,kind,note) VALUES(?,?,?,?,?)",
                    (pid, d, float(l["qty"]), "in", f"Aankoopfactuur {sup} {number}".strip()))
+        receive_on_orders(db, sup, pid, float(l["qty"]))
         res["in"] += 1
     if len(groups_used) == 1:
         db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", ("supplier_group:" + sup, str(groups_used.pop())))
@@ -1367,6 +1499,66 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True}
         if m == "GET" and path == "/api/dashboard":
             return dashboard(db, g)
+        if m == "GET" and path == "/api/suppliers":
+            return {"suppliers": suppliers(db), "groups": rows(db.execute("SELECT id, name, supplier FROM groups ORDER BY sort, name"))}
+        if m == "POST" and path == "/api/suppliers/groups":
+            for g_ in self.body().get("groups", []):
+                db.execute("UPDATE groups SET supplier=? WHERE id=?", ((g_.get("supplier") or "").strip(), int(g_["id"])))
+            db.commit()
+            return {"ok": True}
+        if m == "GET" and path == "/api/reorder":
+            return reorder(db, qs.get("supplier", ""), float(qs.get("months") or 3))
+        if m == "GET" and path == "/api/orders":
+            return orders_list(db)
+        if m == "POST" and path == "/api/orders":
+            b = self.body()
+            lines = [l for l in b.get("lines", []) if float(l.get("qty") or 0) > 0]
+            if not lines:
+                raise RuntimeError("Geen artikels met een aantal om te bestellen")
+            oid = db.execute("INSERT INTO orders(supplier,ref,date,expected,note) VALUES(?,?,?,?,?)",
+                             (b["supplier"].strip(), (b.get("ref") or "").strip(), b.get("date") or date.today().isoformat(),
+                              b.get("expected") or None, b.get("note", ""))).lastrowid
+            for l in lines:
+                pr = db.execute("SELECT purchase_price FROM products WHERE id=?", (int(l["id"]),)).fetchone()[0] or 0
+                db.execute("INSERT INTO order_lines(order_id,product_id,qty,price) VALUES(?,?,?,?)", (oid, int(l["id"]), float(l["qty"]), pr))
+            db.commit()
+            return {"id": oid}
+        if path.startswith("/api/orders/") or path.startswith("/bestelling/"):
+            parts = path.strip("/").split("/")
+            oid = int((parts[2] if parts[0] == "api" else parts[1]).split(".")[0])
+            if m == "GET" and parts[0] == "bestelling":
+                return ("html", order_print_html(order_detail(db, oid), get_setting(db, "company_name", "Luyten Import")))
+            if m == "GET" and path.endswith(".xlsx"):
+                o = order_detail(db, oid)
+                return ("xlsx", f"Bestelling_{(o['ref'] or o['id'])}_{o['supplier']}.xlsx".replace(" ", "_").replace("/", "-"), order_xlsx(o))
+            if m == "GET":
+                return order_detail(db, oid)
+            if m == "POST" and parts[-1] == "receive":
+                b = self.body()
+                for l in b.get("lines", []):
+                    got = float(l.get("received") or 0)
+                    row = db.execute("SELECT product_id, received FROM order_lines WHERE id=? AND order_id=?", (int(l["id"]), oid)).fetchone()
+                    if not row or got <= row[1]:
+                        continue
+                    if b.get("book"):
+                        db.execute("INSERT INTO movements(product_id,date,qty,kind,note) VALUES(?,?,?,?,?)",
+                                   (row[0], b.get("date") or date.today().isoformat(), got - row[1], "in", f"Ontvangst bestelling {oid}"))
+                    db.execute("UPDATE order_lines SET received=? WHERE id=?", (got, int(l["id"])))
+                close_if_done(db, oid)
+                db.commit()
+                return order_detail(db, oid)
+            if m == "POST" and parts[-1] == "status":
+                st = self.body().get("status")
+                if st not in ("open", "ontvangen", "geannuleerd"):
+                    raise RuntimeError("Ongeldige status")
+                db.execute("UPDATE orders SET status=? WHERE id=?", (st, oid))
+                db.commit()
+                return order_detail(db, oid)
+            if m == "POST":
+                b = self.body()
+                db.execute("UPDATE orders SET ref=?, expected=?, note=? WHERE id=?", (b.get("ref", ""), b.get("expected") or None, b.get("note", ""), oid))
+                db.commit()
+                return order_detail(db, oid)
         if m == "GET" and path in ("/api/inventory", "/api/inventory.xlsx", "/inventaris"):
             inv = inventory(db, qs.get("date") or f"{date.today().year}-12-31",
                             [x for x in qs.get("groups", "").split(",") if x], qs.get("skipzero", "1") == "1")

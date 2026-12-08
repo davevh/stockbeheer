@@ -139,6 +139,7 @@ details{margin-top:8px}summary{cursor:pointer;font-weight:500;padding:4px 0}
     <button data-v="count">Inventaris tellen</button>
     <button data-v="low">Lage stock</button>
     <button data-v="inv">Inventarislijst</button>
+    <button data-v="order">Bestellen</button>
     <button data-v="purchase">Aankoopfacturen</button>
     <button data-v="onfact">Import uit onFact</button>
     <button data-v="settings">Back-up &amp; instellingen</button>
@@ -191,7 +192,7 @@ document.querySelector('.content').addEventListener('scroll',()=>{ const v=$('#v
 async function render(){
   $('#vtip').style.opacity=0;
   $('#stats').innerHTML=''; $('#warn').innerHTML=''; $('#view').style.background=''; $('#view').style.border='';
-  ({inv:vInv, purchase:vPurchase, dash:vDash, stock:vStock, quarter:vQuarter, prices:vPrices, count:vCount, low:vLow, onfact:vOnfact, settings:vSettings})[S.view]();
+  ({order:vOrder, inv:vInv, purchase:vPurchase, dash:vDash, stock:vStock, quarter:vQuarter, prices:vPrices, count:vCount, low:vLow, onfact:vOnfact, settings:vSettings})[S.view]();
   checkBackup();
 }
 
@@ -223,7 +224,7 @@ async function vStockTable(){
   $('#view').innerHTML = !list.length ? `<div class="empty">Geen artikels${S.instock?' met stock':''} gevonden.</div>` :
   `<table><thead><tr><th>Artikel</th><th>Kleur</th><th>Code</th><th class="r">Aankoopprijs</th><th class="r">Stock</th><th class="r">Waarde</th><th>Minimum</th><th></th></tr></thead><tbody>
   ${list.map(p=>`<tr><td><span class="link" onclick="showProduct(${p.id})">${esc(p.name)}</span></td><td>${esc(p.color)}</td><td>${esc(p.code)}</td>
-    <td class="r">${eur.format(p.purchase_price||0)}</td><td class="r"><b>${n(p.stock)}</b></td><td class="r">${p.stock?eur.format(p.stock*p.purchase_price):'<span class="zero">–</span>'}</td>
+    <td class="r">${eur.format(p.purchase_price||0)}</td><td class="r"><b>${n(p.stock)}</b>${p.on_order?`<div class="note" style="font-size:11px">+${nf.format(p.on_order)} onderweg</div>`:''}</td><td class="r">${p.stock?eur.format(p.stock*p.purchase_price):'<span class="zero">–</span>'}</td>
     <td>${p.min_active?(p.stock<=p.min_stock?`<span class="pill low">min ${nf.format(p.min_stock)}</span>`:`<span class="pill ok">min ${nf.format(p.min_stock)}</span>`):''}</td>
     <td class="act"><button class="btn sm" onclick="book(${p.id},'in')">+ In</button><button class="btn sm" onclick="book(${p.id},'out')">− Uit</button></td></tr>`).join('')}
   </tbody></table>`;
@@ -761,6 +762,98 @@ async function vInv(){
     ${d.groups.map((g,i)=>`<details id="ivg${i}" class="section" style="margin:0"><summary>${esc(g.name)} — ${eur.format(g.value)}</summary><table class="hist"><thead><tr><th>Artikel</th><th>Kleur</th><th>Code</th><th class="r">Aantal</th><th class="r">Aankoopprijs</th><th class="r">Waarde</th></tr></thead><tbody>
       ${g.items.map(it=>`<tr style="${it.qty<0?'color:var(--red)':''}"><td>${esc(it.name)}</td><td>${esc(it.color)}</td><td>${esc(it.code)}</td><td class="r">${nf.format(it.qty)}</td><td class="r">${eur.format(it.price)}</td><td class="r">${eur.format(it.value)}</td></tr>`).join('')}</tbody></table></details>`).join('')}`;
 }
+
+
+/* ------------- BESTELLEN ------------- */
+const OR = {sub:'voorstel', supplier:'', months:3, only:true, rows:null, edit:{}, ref:'', expected:''};
+function orSubnav(nopen){
+  const b=(k,l)=>`<button class="btn sm ${OR.sub===k?'pri':''}" onclick="OR.sub='${k}';OR.open=null;vOrder()">${l}</button>`;
+  return `<div style="display:flex;gap:6px">${b('voorstel','Bestelvoorstel')}${b('lopend',`Lopende bestellingen${nopen?` (${nopen})`:''}`)}${b('lev','Leveranciers per groep')}</div>`;
+}
+async function vOrder(){
+  const [sup, ords] = await Promise.all([api('/api/suppliers'), api('/api/orders')]);
+  OR.sups = sup.suppliers; const nopen = ords.filter(o=>o.status==='open').length;
+  $('#stats').innerHTML=''; document.querySelector('.content').scrollTop=0;
+  $('#bar').innerHTML = `<h1>Bestellen</h1>${orSubnav(nopen)}`;
+  if(OR.sub==='lev') return orSuppliers(sup);
+  if(OR.sub==='lopend') return OR.open ? orDetail(OR.open) : orList(ords);
+  return orSuggest();
+}
+function orSuppliers(sup){
+  $('#view').innerHTML = `<div class="section note">Geef per productgroep de leverancier op. Het bestelvoorstel gebruikt dit om te weten welke artikels bij welke leverancier horen. Artikels die je via een aankoopfactuur inboekte, kent het programma al.</div>
+    <datalist id="supl">${sup.suppliers.map(x=>`<option value="${esc(x)}">`).join('')}</datalist>
+    <table><thead><tr><th>Productgroep</th><th>Leverancier</th></tr></thead><tbody>
+    ${sup.groups.map(g=>`<tr><td>${esc(g.name)}</td><td><input class="search" style="width:320px" list="supl" data-gid="${g.id}" value="${esc(g.supplier||'')}" placeholder="bv. Moto Master Europe BV"></td></tr>`).join('')}</tbody></table>
+    <div class="section"><button class="btn pri" onclick="orSaveSup()">Opslaan</button></div>`;
+}
+async function orSaveSup(){
+  const groups=[...document.querySelectorAll('input[data-gid]')].map(i=>({id:+i.dataset.gid, supplier:i.value}));
+  await api('/api/suppliers/groups',{body:{groups}}); toast('Leveranciers opgeslagen'); vOrder();
+}
+async function orSuggest(){
+  if(!OR.sups.length){ $('#view').innerHTML=`<div class="empty">Nog geen leveranciers gekend. Vul ze in bij "Leveranciers per groep", of lees een aankoopfactuur in.</div>`; return; }
+  if(!OR.supplier || !OR.sups.includes(OR.supplier)) OR.supplier = OR.sups[0];
+  $('#view').innerHTML='<div class="empty">Voorstel berekenen…</div>';
+  OR.rows = await api(`/api/reorder?supplier=${encodeURIComponent(OR.supplier)}&months=${OR.months}`);
+  OR.rows.forEach(r=>{ if(OR.edit[r.id]===undefined) OR.edit[r.id]=r.suggest; });
+  orRender();
+}
+function orRender(){
+  const rowsShown = OR.rows.filter(r=>!OR.only || r.suggest>0 || OR.edit[r.id]>0);
+  const chosen = OR.rows.filter(r=>OR.edit[r.id]>0);
+  const tq=chosen.reduce((a,r)=>a+OR.edit[r.id],0), tv=chosen.reduce((a,r)=>a+OR.edit[r.id]*r.price,0);
+  $('#stats').innerHTML = `<div class="stat"><div>Artikels in bestelling</div><b>${chosen.length}</b></div><div class="stat"><div>Stuks</div><b>${nf.format(tq)}</b></div><div class="stat"><div>Bedrag (aankoopprijs)</div><b>${eur.format(tv)}</b></div>`;
+  $('#view').innerHTML = `<div class="section"><div style="display:flex;gap:16px;flex-wrap:wrap;align-items:end">
+      <div class="f" style="margin:0"><label>Leverancier</label><select class="btn" onchange="OR.supplier=this.value;OR.edit={};orSuggest()">${OR.sups.map(x=>`<option ${x===OR.supplier?'selected':''}>${esc(x)}</option>`).join('')}</select></div>
+      <div class="f" style="margin:0"><label>Bestellen voor (maanden)</label><input type="number" min="1" max="24" style="width:110px" value="${OR.months}" onchange="OR.months=+this.value||3;OR.edit={};orSuggest()"></div>
+      <label class="chk"><input type="checkbox" ${OR.only?'checked':''} onchange="OR.only=this.checked;orRender()"> Alleen artikels met een voorstel</label></div>
+    <p class="note" style="margin:10px 0 0">Voorstel = verbruik van de laatste 12 maanden voor de gekozen periode (en minstens je minimumstock), min wat je op stock hebt en wat al onderweg is. Pas de aantallen gerust aan.</p></div>
+    ${rowsShown.length?`<table><thead><tr><th>Groep</th><th>Artikel</th><th>Kleur</th><th>Code leverancier</th><th class="r">Stock</th><th class="r">Onderweg</th><th class="r">Verbruik/kwartaal</th><th class="r">Minimum</th><th class="r">Voorstel</th><th class="r">Bestellen</th></tr></thead><tbody>
+    ${rowsShown.map(r=>`<tr><td>${esc(r.group)}</td><td>${esc(r.name)}</td><td>${esc(r.color)}</td><td>${esc(r.code)}</td><td class="r">${n(r.stock)}</td><td class="r">${n(r.on_order)}</td><td class="r">${nf.format(r.per_quarter)}</td><td class="r">${r.min!=null?nf.format(r.min):''}</td><td class="r">${n(r.suggest)}</td>
+      <td class="r"><input class="cell ${OR.edit[r.id]!==r.suggest?'changed':''}" style="width:70px" type="number" min="0" value="${OR.edit[r.id]||0}" onchange="OR.edit[${r.id}]=Math.max(0,+this.value||0);orRender()"></td></tr>`).join('')}</tbody></table>`:'<div class="empty">Niets bij te bestellen voor deze leverancier. Zet het vinkje uit om alle artikels te zien.</div>'}
+    <div class="section"><div class="row2" style="grid-template-columns:1fr 1fr auto;align-items:end">
+      <div class="f" style="margin:0"><label>Referentie (optioneel)</label><input value="${esc(OR.ref)}" oninput="OR.ref=this.value" placeholder="bv. Q1 2027"></div>
+      <div class="f" style="margin:0"><label>Gewenste leverdatum (optioneel)</label><input type="date" value="${OR.expected}" oninput="OR.expected=this.value"></div>
+      <button class="btn pri" onclick="orCreate()">Bestelling aanmaken (${chosen.length})</button></div></div>`;
+}
+async function orCreate(){
+  const lines=OR.rows.filter(r=>OR.edit[r.id]>0).map(r=>({id:r.id, qty:OR.edit[r.id]}));
+  if(!lines.length) return toast('Vul bij minstens één artikel een aantal in',true);
+  const r=await api('/api/orders',{body:{supplier:OR.supplier, ref:OR.ref, expected:OR.expected, lines}});
+  toast('Bestelling aangemaakt'); OR.edit={}; OR.ref=''; OR.expected=''; OR.sub='lopend'; OR.open=r.id; loadGroups(); vOrder();
+}
+function orList(ords){
+  const st={open:'<span class="pill ok">open</span>', ontvangen:'<span class="pill" style="background:#ecebe6">ontvangen</span>', geannuleerd:'<span class="pill" style="background:#ecebe6;color:#999">geannuleerd</span>'};
+  $('#view').innerHTML = ords.length?`<table><thead><tr><th>Datum</th><th>Leverancier</th><th>Referentie</th><th>Verwacht</th><th class="r">Lijnen</th><th class="r">Ontvangen</th><th class="r">Bedrag</th><th>Status</th></tr></thead><tbody>
+    ${ords.map(o=>`<tr><td>${o.date}</td><td><span class="link" onclick="OR.open=${o.id};vOrder()">${esc(o.supplier)}</span></td><td>${esc(o.ref)}</td><td>${o.expected||''}</td><td class="r">${o.n}</td><td class="r">${nf.format(o.received)} / ${nf.format(o.qty)}</td><td class="r">${eur.format(o.total)}</td><td>${st[o.status]||o.status}</td></tr>`).join('')}</tbody></table>`
+    : '<div class="empty">Nog geen bestellingen. Maak er een via het bestelvoorstel.</div>';
+}
+async function orDetail(id){
+  const o=await api('/api/orders/'+id);
+  $('#bar').innerHTML += ``;
+  $('#view').innerHTML = `<div class="section"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <button class="btn sm" onclick="OR.open=null;vOrder()">← Terug</button>
+      <h3 style="margin:0 auto 0 6px">${esc(o.supplier)} · ${esc(o.ref||('#'+o.id))} <span class="note">(${o.status})</span></h3>
+      <a class="btn sm" href="/api/orders/${o.id}.xlsx">Excel</a><button class="btn sm" onclick="window.open('/bestelling/${o.id}','_blank')">Afdrukken / PDF</button>
+      ${o.status==='open'?`<button class="btn sm" onclick="orStatus(${o.id},'geannuleerd')">Annuleren</button>`:`<button class="btn sm" onclick="orStatus(${o.id},'open')">Heropenen</button>`}</div>
+    <p class="note" style="margin:8px 0 0">Besteld op ${o.date}${o.expected?' · verwacht '+o.expected:''}. Lees je de aankoopfactuur van deze levering in via "Aankoopfacturen", dan wordt de bestelling vanzelf afgevinkt.</p></div>
+    <table><thead><tr><th>Code</th><th>Artikel</th><th>Kleur</th><th class="r">Besteld</th><th class="r">Ontvangen</th><th class="r">Prijs</th><th class="r">Totaal</th></tr></thead><tbody>
+    ${o.lines.map(l=>`<tr><td>${esc(l.code)}</td><td>${esc(l.name)}</td><td>${esc(l.color)}</td><td class="r">${nf.format(l.qty)}</td>
+      <td class="r">${o.status==='open'?`<input class="cell" style="width:70px" type="number" min="0" max="${l.qty}" data-lid="${l.id}" data-old="${l.received}" value="${l.received}">`:nf.format(l.received)}</td>
+      <td class="r">${eur.format(l.price||0)}</td><td class="r">${eur.format(l.qty*(l.price||0))}</td></tr>`).join('')}
+    <tr><td colspan="6"><b>Totaal</b></td><td class="r"><b>${eur.format(o.total)}</b></td></tr></tbody></table>
+    ${o.status==='open'?`<div class="section"><b>Ontvangst zonder aankoopfactuur</b>
+      <p class="note" style="margin:4px 0 8px">Vul de ontvangen aantallen in. Vink het vakje aan als je die levering niet via een aankoopfactuur inleest; dan worden de aantallen ook in je stock geboekt.</p>
+      <label class="chk"><input type="checkbox" id="orbook"> Ontvangen aantallen ook in stock boeken</label>
+      <div style="margin-top:8px;display:flex;gap:8px"><button class="btn" onclick="document.querySelectorAll('input[data-lid]').forEach(i=>i.value=i.max)">Alles ontvangen</button><button class="btn pri" onclick="orReceive(${o.id})">Ontvangst opslaan</button></div></div>`:''}`;
+}
+async function orReceive(id){
+  const lines=[...document.querySelectorAll('input[data-lid]')].filter(i=>+i.value!==+i.dataset.old).map(i=>({id:+i.dataset.lid, received:+i.value}));
+  if(!lines.length) return toast('Geen wijzigingen');
+  const book=$('#orbook').checked;
+  await api(`/api/orders/${id}/receive`,{body:{lines, book}}); toast(book?'Ontvangst opgeslagen en in stock geboekt':'Ontvangst opgeslagen'); loadGroups(); vOrder();
+}
+async function orStatus(id,st){ if(st==='geannuleerd' && !confirm('Deze bestelling annuleren?')) return; await api(`/api/orders/${id}/status`,{body:{status:st}}); vOrder(); }
 
 async function checkBackup(){
   try{ const s=await api('/api/settings'); if(!s.last_backup) return;

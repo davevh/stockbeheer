@@ -1,6 +1,6 @@
 {
-  "version": "1.9.0",
-  "notes": "Nieuw tabblad Inventarislijst: stock en waarde op een datum (bv. 31/12) als Excel of PDF voor je boekhouder",
-  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.9.0.zip",
-  "sha256": "a37b406a058d360963d3b017cc8a3781f6363b8bdbdfc8e6a3413dbee4cb4b0f"
+  "version": "1.10.0",
+  "notes": "Nieuw tabblad Bestellen: bestelvoorstel per leverancier, lopende bestellingen (ook als Excel/PDF), automatisch afvinken bij een aankoopfactuur en 'onderweg' in de stocklijst",
+  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.10.0.zip",
+  "sha256": "6f05ae7954279b65519af9ee49c7652117733cdd34518335a1f0e70fa9adb888"
 }

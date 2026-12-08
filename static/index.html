@@ -408,7 +408,7 @@ async function vOnfact(){
   if(!OF.groups){ $('#view').innerHTML = `<div class="section"><h3>Zo werkt het</h3><p class="note">1. Haal je productgroepen op uit onFact.<br>2. Kies welke groepen je wilt overnemen en bij welke groep in Stockbeheer ze horen.<br>3. Bekijk het voorbeeld: wat nieuw is, wat gekoppeld wordt en waar twijfel is.<br>4. Pas daarna wordt er iets geïmporteerd. Er wordt eerst automatisch een back-up gemaakt.</p><p class="note">Je stock en boekingen worden nooit aangepast. Een import mag je herhalen: er komen geen dubbele artikels bij.</p></div>`; return; }
   const opt = (k,l,h)=>`<label class="chk" style="margin:4px 0"><input type="checkbox" ${OF.opts[k]?'checked':''} onchange="OF.opts.${k}=this.checked"> ${l}</label>${h?`<div class="note" style="margin:0 0 8px 24px">${h}</div>`:''}`;
   $('#view').innerHTML = `<table><thead><tr><th style="width:30px"></th><th>Productgroep in onFact</th><th class="r">Artikels</th><th>Overnemen in Stockbeheer als</th></tr></thead><tbody>
-    ${OF.groups.map((g,i)=>`<tr><td><input type="checkbox" id="ofc${i}" ${g.sel?'checked':''} onchange="OF.groups[${i}].sel=this.checked"></td><td><label for="ofc${i}">${esc(g.name)}</label></td><td class="r">${nf.format(g.count)}</td>
+    ${OF.groups.map((g,i)=>`<tr><td><input type="checkbox" id="ofc${i}" ${g.sel?'checked':''} onchange="OF.groups[${i}].sel=this.checked"></td><td><label for="ofc${i}">${esc(g.name)}</label></td><td class="r">${g.count==null?'<span class="note" title="Tellen lukte niet, de groep kan wel gekozen worden">?</span>':nf.format(g.count)}</td>
       <td><select onchange="OF.groups[${i}].local_id=this.value?+this.value:null" class="btn sm"><option value="">Nieuwe groep "${esc(g.name)}"</option>
       ${S.groups.map(l=>`<option value="${l.id}" ${l.id===g.local_id?'selected':''}>${esc(l.name)} (${l.n} artikels)</option>`).join('')}</select></td></tr>`).join('')}
     </tbody></table>
@@ -418,17 +418,27 @@ async function vOnfact(){
       ${opt('take_stock','Voor nieuwe artikels de stock uit onFact overnemen','Alleen voor artikels waarvoor onFact de stock bijhoudt. Uit = nieuwe artikels starten op 0.')}
       <button class="btn pri" style="margin-top:8px" onclick="ofPreview()">Voorbeeld bekijken</button> <span class="note" id="ofbusy"></span></div>`;
 }
+async function ofJob(url, body, show){
+  const {job} = await api(url,{body});
+  while(true){
+    await new Promise(r=>setTimeout(r,1000));
+    const j = await api('/api/onfact/job?id='+job);
+    if(j.status==='bezig'){ show(j.progress); continue; }
+    if(j.status==='fout'){ toast(j.error,true); throw new Error(j.error); }
+    return j.result;
+  }
+}
 async function ofGroups(){
-  OF.preview=null; $('#view').innerHTML='<div class="empty">Productgroepen ophalen uit onFact…</div>';
-  try{ OF.groups = (await api('/api/onfact/groups',{body:{}})).map(g=>({...g, sel:!!g.local_id})); }catch(e){ OF.groups=null; }
+  OF.preview=null; $('#view').innerHTML='<div class="empty" id="ofprog">Productgroepen ophalen uit onFact…</div>';
+  try{ OF.groups = (await ofJob('/api/onfact/groups',{}, t=>{ const e=$('#ofprog'); if(e) e.textContent=t; })).map(g=>({...g, sel:!!g.local_id})); }
+  catch(e){ OF.groups=null; $('#view').innerHTML=`<div class="empty">Ophalen mislukt: ${esc(e.message)}<br><br><button class="btn" onclick="ofGroups()">Opnieuw proberen</button></div>`; return; }
   vOnfact();
 }
 async function ofPreview(){
   const sel = OF.groups.filter(g=>g.sel).map(g=>({onfact_id:g.id, name:g.name, local_id:g.local_id}));
   if(!sel.length) return toast('Vink minstens één productgroep aan',true);
-  const n = OF.groups.filter(g=>g.sel).reduce((a,g)=>a+g.count,0);
-  $('#ofbusy').textContent = `Artikels ophalen uit onFact (${nf.format(n)})… ${n>1000?'dit kan een minuut duren':''}`;
-  try{ OF.preview = await api('/api/onfact/preview',{body:{selections:sel, opts:OF.opts}}); }catch(e){ $('#ofbusy').textContent=''; return; }
+  $('#ofbusy').textContent = 'Artikels ophalen uit onFact… bij grote groepen kan dit enkele minuten duren';
+  try{ OF.preview = await ofJob('/api/onfact/preview',{selections:sel, opts:OF.opts}, t=>{ const e=$('#ofbusy'); if(e) e.textContent=t; }); }catch(e){ $('#ofbusy').textContent=''; return; }
   vOnfact();
 }
 function ofShowPreview(){

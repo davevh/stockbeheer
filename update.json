@@ -1,6 +1,6 @@
 {
-  "version": "1.6.0",
-  "notes": "Volgorde van de tabbladen zelf in te stellen (Back-up & instellingen); het eerste tabblad is het startscherm",
-  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.6.0.zip",
-  "sha256": "898fc9af52a4818cd05ed44583b8f55e0904a248a460ba025319addb71047262"
+  "version": "1.6.1",
+  "notes": "Import uit onFact: geen time-out meer bij een trage onFact, met voortgang tijdens het ophalen",
+  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.6.1.zip",
+  "sha256": "22954da69b1b7c0e0d8f3b3ba62dcacced56a27607017eb6bf4a93332cc7250c"
 }

@@ -10,7 +10,7 @@ import csv, hashlib, io, json, os, shutil, subprocess, sys, socket, sqlite3, thr
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 # Waar het programma naar updates kijkt (GitHub). Leeg = geen automatische updates.
 UPDATE_MANIFEST = os.environ.get("UPDATE_MANIFEST", "https://raw.githubusercontent.com/davevh/stockbeheer/main/update.json")
 UPDATE_FILES = ("app.py", "start.bat", "static/index.html")  # alleen deze bestanden mag een update vervangen
@@ -193,30 +193,46 @@ ONFACT_URL = os.environ.get("ONFACT_URL", "https://api5.onfact.be/v1/")
 PREVIEWS = {}
 
 
-def onfact_get(db, path, params=None):
-    key, company = get_setting(db, "onfact_key"), get_setting(db, "onfact_company")
+def onfact_get(db, path, params=None, timeout=90, tries=3):
+    with LOCK:
+        key, company = get_setting(db, "onfact_key"), get_setting(db, "onfact_company")
     if not key or not company:
         raise RuntimeError("Vul eerst de API-sleutel en Company UUID in bij Back-up & instellingen")
     url = ONFACT_URL + path + ("?" + urllib.parse.urlencode(params) if params else "")
     req = urllib.request.Request(url, headers={"X-SESSION-KEY": key, "X-COMPANY-UUID": company, "Accept": "application/json"})
-    for attempt in range(3):
+    for attempt in range(tries):
+        t0 = time.time()
         try:
-            with urllib.request.urlopen(req, timeout=30) as r:
-                return json.loads(r.read().decode())
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                data = json.loads(r.read().decode())
+            print(f"onFact {path} {params or ''}: {time.time() - t0:.1f}s")
+            return data
         except urllib.error.HTTPError as e:
-            if e.code == 429 and attempt < 2:
+            if e.code == 429 and attempt < tries - 1:
                 time.sleep(20)  # limiet van onFact: even wachten en opnieuw
                 continue
             if e.code in (401, 403):
                 raise RuntimeError("onFact weigert de toegang: controleer de API-sleutel en de Company UUID")
             if e.code == 429:
                 raise RuntimeError("Te veel aanvragen naar onFact, probeer binnen een minuut opnieuw")
+            if e.code >= 500 and attempt < tries - 1:
+                time.sleep(5)
+                continue
             raise RuntimeError(f"onFact gaf foutcode {e.code} voor {path}")
-        except urllib.error.URLError:
+        except (TimeoutError, socket.timeout) as e:
+            print(f"onFact {path}: time-out na {time.time() - t0:.0f}s (poging {attempt + 1})")
+            if attempt < tries - 1:
+                time.sleep(3)
+                continue
+            raise RuntimeError(f"onFact antwoordt niet op tijd ({path}). Probeer het later nog eens.")
+        except urllib.error.URLError as e:
+            if isinstance(e.reason, (TimeoutError, socket.timeout)) and attempt < tries - 1:
+                time.sleep(3)
+                continue
             raise RuntimeError("Geen verbinding met onFact: controleer de internetverbinding")
 
 
-def onfact_all(db, path, params=None):
+def onfact_all(db, path, params=None, progress=None, label=""):
     """Haalt alle pagina's op (onFact geeft er max. 100 per keer)."""
     items, offset = [], 0
     while True:
@@ -224,9 +240,37 @@ def onfact_all(db, path, params=None):
         batch = data.get("items") or []
         items += batch
         offset += len(batch)
-        if not batch or offset >= int(data.get("count") or 0):
+        total = int(data.get("count") or 0)
+        if progress:
+            progress(f"{label}{offset} van {total} opgehaald")
+        if not batch or offset >= total:
             return items
         time.sleep(0.35)  # ruim onder de limiet van 180 per minuut
+
+
+# achtergrondtaken, zodat het scherm niet blijft wachten op onFact
+JOBS = {}
+
+
+def start_job(fn, *args):
+    jid = os.urandom(6).hex()
+    job = {"status": "bezig", "progress": "Bezig…", "result": None, "error": None}
+    JOBS.clear()
+    JOBS[jid] = job
+
+    def prog(t):
+        job["progress"] = t
+
+    def run():
+        try:
+            job["result"] = fn(*args, progress=prog)
+            job["status"] = "klaar"
+        except Exception as e:
+            job["error"] = str(e) or e.__class__.__name__
+            job["status"] = "fout"
+            print("Taak mislukt:", job["error"])
+    threading.Thread(target=run, daemon=True).start()
+    return {"job": jid}
 
 
 def of_text(v):
@@ -257,14 +301,23 @@ def onfact_test(db):
     return {"groups": [{"id": g.get("id"), "name": g.get("name")} for g in data.get("items", [])], "count": data.get("count")}
 
 
-def onfact_groups(db):
-    out = []
-    local = groups(db)
-    for g in onfact_all(db, "product-groups.json"):
-        if g.get("deleted"):
-            continue
-        cnt = onfact_get(db, "products.json", {"limit": 1, "q": f"productgroup_id:{g['id']}"}).get("count", 0)
-        time.sleep(0.35)
+def onfact_groups(db, progress=lambda t: None):
+    progress("Productgroepen ophalen uit onFact…")
+    gl = [g for g in onfact_all(db, "product-groups.json") if not g.get("deleted")]
+    with LOCK:
+        local = groups(db)
+    out, counting = [], True
+    for i, g in enumerate(gl):
+        cnt = None
+        if counting:
+            progress(f"Artikels tellen per groep ({i + 1} van {len(gl)}): {g.get('name', '')}")
+            try:
+                cnt = onfact_get(db, "products.json", {"limit": 1, "q": f"productgroup_id:{g['id']}"}, timeout=10, tries=1).get("count")
+            except RuntimeError as e:
+                if "weigert" in str(e):
+                    raise
+                counting = False  # onFact is traag met tellen: sla het voor de rest over
+            time.sleep(0.35)
         sug = next((l for l in local if l["onfact_id"] == g["id"]), None) or \
               next((l for l in local if norm(l["name"]) == norm(g.get("name", ""))), None)
         out.append({"id": g["id"], "name": g.get("name", ""), "count": cnt,
@@ -272,15 +325,25 @@ def onfact_groups(db):
     return out
 
 
-def onfact_preview(db, selections, opts):
+def onfact_preview(db, selections, opts, progress=lambda t: None):
+    fetched = {}
+    for n, sel in enumerate(selections):
+        gid = int(sel["onfact_id"])
+        fetched[gid] = onfact_all(db, "products.json", {"q": f"productgroup_id:{gid}"}, progress=progress,
+                                  label=f"Groep {n + 1} van {len(selections)} ({sel['name']}): ")
+    progress("Artikels vergelijken…")
+    with LOCK:
+        return _onfact_plan(db, selections, opts, fetched)
+
+
+def _onfact_plan(db, selections, opts, fetched):
     allp = rows(db.execute("SELECT * FROM products WHERE active=1"))
     by_ofid = {p["onfact_id"]: p for p in allp if p["onfact_id"]}
     eans = {p["ean"] for p in allp if p.get("ean")}
     plan = {"opts": opts, "groups": []}
     for sel in selections:
         gid, lid = int(sel["onfact_id"]), sel.get("local_id")
-        items = [i for i in onfact_all(db, "products.json", {"q": f"productgroup_id:{gid}"})
-                 if not i.get("deleted") and int(i.get("productgroup_id") or gid) == gid]
+        items = [i for i in fetched[gid] if not i.get("deleted") and int(i.get("productgroup_id") or gid) == gid]
         local = [p for p in allp if lid and p["group_id"] == int(lid)]
         only_link = bool(opts.get("only_link_existing")) and any(not p["onfact_id"] for p in local)
         # naam-kandidaten: lokaal (maat + kleur) moet volledig in de onFact-naam zitten, en alleen 1-op-1
@@ -738,10 +801,15 @@ class Handler(BaseHTTPRequestHandler):
         if m == "POST" and path == "/api/onfact/test":
             return onfact_test(db)
         if m == "POST" and path == "/api/onfact/groups":
-            return onfact_groups(db)
+            return start_job(onfact_groups, db)
         if m == "POST" and path == "/api/onfact/preview":
             b = self.body()
-            return onfact_preview(db, b["selections"], b.get("opts", {}))
+            return start_job(onfact_preview, db, b["selections"], b.get("opts", {}))
+        if m == "GET" and path == "/api/onfact/job":
+            job = JOBS.get(qs.get("id"))
+            if not job:
+                raise RuntimeError("Deze taak bestaat niet meer. Begin opnieuw.")
+            return job
         if m == "POST" and path == "/api/onfact/import":
             return onfact_apply(db, self.body()["token"])
         return None

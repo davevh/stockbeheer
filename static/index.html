@@ -833,17 +833,18 @@ async function orSuggest(){
   orRender();
 }
 function orRender(){
-  const rowsShown = OR.rows.filter(r=>!OR.only || r.suggest>0 || OR.edit[r.id]>0);
+  const rowsShown = OR.rows.filter(r=>!OR.only || r.suggest>0 || OR.edit[r.id]>0 || r.added);
   const chosen = OR.rows.filter(r=>OR.edit[r.id]>0);
   const tq=chosen.reduce((a,r)=>a+OR.edit[r.id],0), tv=chosen.reduce((a,r)=>a+OR.edit[r.id]*r.price,0);
   $('#stats').innerHTML = `<div class="stat"><div>Artikels in bestelling</div><b>${chosen.length}</b></div><div class="stat"><div>Stuks</div><b>${nf.format(tq)}</b></div><div class="stat"><div>Bedrag (aankoopprijs)</div><b>${eur.format(tv)}</b></div>`;
   $('#view').innerHTML = `<div class="section"><div style="display:flex;gap:16px;flex-wrap:wrap;align-items:end">
       <div class="f" style="margin:0"><label>Leverancier</label><select class="btn" onchange="OR.supplier=this.value;OR.edit={};orSuggest()">${OR.sups.map(x=>`<option ${x===OR.supplier?'selected':''}>${esc(x)}</option>`).join('')}</select></div>
       <div class="f" style="margin:0"><label>Bestellen voor (maanden)</label><input type="number" min="1" max="24" style="width:110px" value="${OR.months}" onchange="OR.months=+this.value||3;OR.edit={};orSuggest()"></div>
-      <label class="chk"><input type="checkbox" ${OR.only?'checked':''} onchange="OR.only=this.checked;orRender()"> Alleen artikels met een voorstel</label></div>
+      <label class="chk"><input type="checkbox" ${OR.only?'checked':''} onchange="OR.only=this.checked;orRender()"> Alleen artikels met een voorstel</label>
+      <button class="btn" style="margin-left:auto" onclick="orAddDialog(null)">＋ Artikel toevoegen</button></div>
     <p class="note" style="margin:10px 0 0">Voorstel = verbruik van de laatste 12 maanden voor de gekozen periode (en minstens je minimumstock), min wat je op stock hebt en wat al onderweg is. Pas de aantallen gerust aan.</p></div>
     ${rowsShown.length?`<table><thead><tr><th>Groep</th><th>Artikel</th><th>Kleur</th><th>Code leverancier</th><th class="r">Stock</th><th class="r">Onderweg</th><th class="r">Verbruik/kwartaal</th><th class="r">Minimum</th><th class="r">Voorstel</th><th class="r">Bestellen</th></tr></thead><tbody>
-    ${rowsShown.map(r=>`<tr><td>${esc(r.group)}</td><td>${esc(r.name)}</td><td>${esc(r.color)}</td><td>${esc(r.code)}</td><td class="r">${n(r.stock)}</td><td class="r">${n(r.on_order)}</td><td class="r">${nf.format(r.per_quarter)}</td><td class="r">${r.min!=null?nf.format(r.min):''}</td><td class="r">${n(r.suggest)}</td>
+    ${rowsShown.map(r=>`<tr><td>${esc(r.group)}</td><td>${esc(r.name)}</td><td>${esc(r.color)}</td><td>${esc(r.code)}</td><td class="r">${n(r.stock)}</td><td class="r">${n(r.on_order)}</td><td class="r">${nf.format(r.per_quarter)}</td><td class="r">${r.min!=null?nf.format(r.min):''}</td><td class="r">${r.added?'<span class="pill ok">extra</span>':n(r.suggest)}</td>
       <td class="r"><input class="cell ${OR.edit[r.id]!==r.suggest?'changed':''}" style="width:70px" type="number" min="0" value="${OR.edit[r.id]||0}" onchange="OR.edit[${r.id}]=Math.max(0,+this.value||0);orRender()"></td></tr>`).join('')}</tbody></table>`:'<div class="empty">Niets bij te bestellen voor deze leverancier. Zet het vinkje uit om alle artikels te zien.</div>'}
     <div class="section"><div class="row2" style="grid-template-columns:1fr 1fr auto;align-items:end">
       <div class="f" style="margin:0"><label>Referentie (optioneel)</label><input value="${esc(OR.ref)}" oninput="OR.ref=this.value" placeholder="bv. Q1 2027"></div>
@@ -872,10 +873,11 @@ async function orDetail(id){
       ${o.status==='open'?`<button class="btn sm" onclick="orStatus(${o.id},'geannuleerd')">Annuleren</button>`:`<button class="btn sm" onclick="orStatus(${o.id},'open')">Heropenen</button>`}</div>
     <p class="note" style="margin:8px 0 0">Besteld op ${o.date}${o.expected?' · verwacht '+o.expected:''}. Lees je de aankoopfactuur van deze levering in via "Aankoopfacturen", dan wordt de bestelling vanzelf afgevinkt.</p></div>
     <table><thead><tr><th>Code</th><th>Artikel</th><th>Kleur</th><th class="r">Besteld</th><th class="r">Ontvangen</th><th class="r">Prijs</th><th class="r">Totaal</th></tr></thead><tbody>
-    ${o.lines.map(l=>`<tr><td>${esc(l.code)}</td><td>${esc(l.name)}</td><td>${esc(l.color)}</td><td class="r">${nf.format(l.qty)}</td>
+    ${o.lines.map(l=>`<tr><td>${esc(l.code)}</td><td>${esc(l.name)}</td><td>${esc(l.color)}</td><td class="r">${o.status==='open'?`<input class="cell" style="width:70px" type="number" min="${l.received}" data-qid="${l.id}" data-old="${l.qty}" value="${l.qty}" title="0 = lijn verwijderen">`:nf.format(l.qty)}</td>
       <td class="r">${o.status==='open'?`<input class="cell" style="width:70px" type="number" min="0" max="${l.qty}" data-lid="${l.id}" data-old="${l.received}" value="${l.received}">`:nf.format(l.received)}</td>
       <td class="r">${eur.format(l.price||0)}</td><td class="r">${eur.format(l.qty*(l.price||0))}</td></tr>`).join('')}
     <tr><td colspan="6"><b>Totaal</b></td><td class="r"><b>${eur.format(o.total)}</b></td></tr></tbody></table>
+    ${o.status==='open'?`<div class="section" style="display:flex;gap:8px;align-items:center"><button class="btn" onclick="orAddDialog(${o.id})">＋ Artikel toevoegen</button><button class="btn" onclick="orSaveLines(${o.id})">Aantallen opslaan</button><span class="note">Zet een aantal op 0 om de lijn te verwijderen.</span></div>`:''}
     ${o.status==='open'?`<div class="section"><b>Ontvangst zonder aankoopfactuur</b>
       <p class="note" style="margin:4px 0 8px">Vul de ontvangen aantallen in. Vink het vakje aan als je die levering niet via een aankoopfactuur inleest; dan worden de aantallen ook in je stock geboekt.</p>
       <label class="chk"><input type="checkbox" id="orbook"> Ontvangen aantallen ook in stock boeken</label>
@@ -901,6 +903,33 @@ async function ping(){
 ping(); setInterval(ping, 10000);
 addEventListener('pagehide', ()=>navigator.sendBeacon('/api/bye'));
 async function setWindowMode(on){ await api('/api/window',{body:{on}}); toast(on?'Stockbeheer opent voortaan in een eigen venster':'Stockbeheer opent voortaan in je gewone browser'); }
+
+
+/* artikel zelf toevoegen (voorstel of open bestelling) */
+function orAddDialog(orderId){
+  modal(`<h2>Artikel toevoegen</h2><div class="sub">${orderId?'aan deze bestelling':'aan de bestelling bij '+esc(OR.supplier)} · elk artikel kan, ook van een andere groep</div><div class="body">
+    <div class="row2" style="grid-template-columns:3fr 1fr"><input class="search" style="width:100%" id="oaq" placeholder="Zoek op naam, kleur, code…" oninput="orAddSearch(${orderId||0})">
+    <input class="search" style="width:100%" id="oaqty" type="number" min="1" value="1" title="Aantal"></div><div id="oares" style="margin-top:10px"></div></div>
+    <div class="foot"><button class="btn" onclick="close_()">Sluiten</button></div>`);
+}
+async function orAddSearch(orderId){
+  const q=$('#oaq').value.trim(); if(q.length<2){ $('#oares').innerHTML=''; return; }
+  const r=await api('/api/products?q='+encodeURIComponent(q)); OR.found=r;
+  $('#oares').innerHTML = r.length?`<table class="hist"><tbody>${r.slice(0,40).map((p,i)=>`<tr><td>${esc(p.name)} ${esc(p.color)}</td><td class="note">${esc(p.group_name)}</td><td class="r note">stock ${nf.format(p.stock)}</td>
+     <td class="act"><button class="btn sm" onclick="orAddPick(${orderId},${i})">Toevoegen</button></td></tr>`).join('')}</tbody></table>`:'<p class="note">Niets gevonden.</p>';
+}
+async function orAddPick(orderId,i){
+  const p=OR.found[i], qty=Math.max(1,+$('#oaqty').value||1);
+  if(orderId){ await api(`/api/orders/${orderId}/lines`,{body:{add:p.id, qty}}); toast(`${p.name} ${p.color} toegevoegd`); close_(); loadGroups(); orDetail(orderId); return; }
+  let row=OR.rows.find(r=>r.id===p.id);
+  if(!row){ row={id:p.id,name:p.name,color:p.color,group:p.group_name,code:p.code,stock:p.stock,on_order:p.on_order,per_quarter:0,min:p.min_active?p.min_stock:null,suggest:0,price:p.purchase_price||0,added:true}; OR.rows.unshift(row); }
+  OR.edit[p.id]=(OR.edit[p.id]||0)+qty; toast(`${p.name} ${p.color}: ${OR.edit[p.id]} in de bestelling`); $('#oaq').select(); orRender();
+}
+async function orSaveLines(id){
+  const upd=[...document.querySelectorAll('input[data-qid]')].filter(i=>+i.value!==+i.dataset.old).map(i=>({id:+i.dataset.qid, qty:+i.value||0}));
+  if(!upd.length) return toast('Geen wijzigingen');
+  await api(`/api/orders/${id}/lines`,{body:{update:upd}}); toast('Bestelling aangepast'); loadGroups(); orDetail(id);
+}
 
 async function checkBackup(){
   try{ const s=await api('/api/settings'); if(!s.last_backup) return;

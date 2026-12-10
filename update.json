@@ -1,6 +1,6 @@
 {
-  "version": "1.12.0",
-  "notes": "Stockbeheer opent in een eigen venster (los van je browser) en sluit vanzelf netjes af met een back-up als je het venster sluit",
-  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.12.0.zip",
-  "sha256": "071b24de270d199dd571dc1b6f117e99e7c02faa76a000602966083f27b1d583"
+  "version": "1.12.1",
+  "notes": "Bestellen: zelf artikels toevoegen (los van het voorstel) en een open bestelling aanpassen",
+  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.12.1.zip",
+  "sha256": "a9b1a0f5ace1b6341bc42f93f5e2e478a80d1327fc0eccde13a8e47cb69597c1"
 }

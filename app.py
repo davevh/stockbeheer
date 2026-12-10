@@ -10,7 +10,7 @@ import base64, csv, hashlib, re, io, json, os, shutil, subprocess, sys, socket, 
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.12.0"
+VERSION = "1.12.1"
 # Waar het programma naar updates kijkt (GitHub). Leeg = geen automatische updates.
 UPDATE_MANIFEST = os.environ.get("UPDATE_MANIFEST", "https://raw.githubusercontent.com/davevh/stockbeheer/main/update.json")
 UPDATE_FILES = ("app.py", "start.bat", "static/index.html")  # alleen deze bestanden mag een update vervangen
@@ -1760,6 +1760,31 @@ class Handler(BaseHTTPRequestHandler):
                         db.execute("INSERT INTO movements(product_id,date,qty,kind,note) VALUES(?,?,?,?,?)",
                                    (row[0], b.get("date") or date.today().isoformat(), got - row[1], "in", f"Ontvangst bestelling {oid}"))
                     db.execute("UPDATE order_lines SET received=? WHERE id=?", (got, int(l["id"])))
+                close_if_done(db, oid)
+                db.commit()
+                return order_detail(db, oid)
+            if m == "POST" and parts[-1] == "lines":  # lijn toevoegen, aantal wijzigen of verwijderen
+                o_ = db.execute("SELECT status FROM orders WHERE id=?", (oid,)).fetchone()
+                if not o_ or o_[0] != "open":
+                    raise RuntimeError("Alleen een open bestelling kan aangepast worden")
+                b = self.body()
+                if b.get("add"):
+                    pid, qty = int(b["add"]), float(b.get("qty") or 1)
+                    ex = db.execute("SELECT id FROM order_lines WHERE order_id=? AND product_id=?", (oid, pid)).fetchone()
+                    if ex:
+                        db.execute("UPDATE order_lines SET qty=qty+? WHERE id=?", (qty, ex[0]))
+                    else:
+                        pr = db.execute("SELECT purchase_price FROM products WHERE id=?", (pid,)).fetchone()[0] or 0
+                        db.execute("INSERT INTO order_lines(order_id,product_id,qty,price) VALUES(?,?,?,?)", (oid, pid, qty, pr))
+                for l in b.get("update", []):
+                    row = db.execute("SELECT received FROM order_lines WHERE id=? AND order_id=?", (int(l["id"]), oid)).fetchone()
+                    if not row:
+                        continue
+                    q_ = float(l["qty"])
+                    if q_ <= 0 and row[0] == 0:
+                        db.execute("DELETE FROM order_lines WHERE id=?", (int(l["id"]),))
+                    else:
+                        db.execute("UPDATE order_lines SET qty=? WHERE id=?", (max(q_, row[0]), int(l["id"])))
                 close_if_done(db, oid)
                 db.commit()
                 return order_detail(db, oid)

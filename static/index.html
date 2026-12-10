@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Stockbeheer</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="/favicon.ico">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 :root{
@@ -407,6 +407,9 @@ async function vSettings(){
    ${s.windows?`<div class="section"><h3>Snelkoppeling op het bureaublad</h3>
      <p class="note">Zet een icoon op je bureaublad. Daarmee start Stockbeheer zonder zwart venster; afsluiten doe je met de knop "Afsluiten" linksonder.</p>
      <button class="btn pri" onclick="makeShortcut()">Snelkoppeling op bureaublad zetten</button></div>`:''}
+   <div class="section"><h3>Venster</h3>
+     <label class="chk"><input type="checkbox" ${s.app_window?'checked':''} onchange="setWindowMode(this.checked)"> Stockbeheer openen in een eigen venster (zonder tabbladen, los van je gewone browser)</label>
+     <p class="note">Sluit je het venster, dan maakt het programma zelf een back-up en stopt het. De knop "Afsluiten" is dan niet meer nodig. De wijziging geldt vanaf de volgende start.</p></div>
    <div class="section"><h3>Volgorde van de tabbladen</h3>
      <p class="note">Verschuif de tabbladen met de pijltjes. Het eerste tabblad opent bij het opstarten.</p>
      <div id="taborder">${tabOrderHtml()}</div>
@@ -885,6 +888,19 @@ async function orReceive(id){
   await api(`/api/orders/${id}/receive`,{body:{lines, book}}); toast(book?'Ontvangst opgeslagen en in stock geboekt':'Ontvangst opgeslagen'); loadGroups(); vOrder();
 }
 async function orStatus(id,st){ if(st==='geannuleerd' && !confirm('Deze bestelling annuleren?')) return; await api(`/api/orders/${id}/status`,{body:{status:st}}); vOrder(); }
+
+
+/* ------------- LEVEN-SIGNAAL: het programma stopt vanzelf als het venster dicht gaat ------------- */
+let pingFails=0;
+async function ping(){
+  try{ const r=await fetch('/api/ping',{method:'POST',cache:'no-store'}); if(r.ok){ pingFails=0; return; } }catch(e){}
+  if(++pingFails>=3 && !document.getElementById('gone')){
+    document.body.innerHTML='<div id="gone" style="margin:auto;text-align:center;color:#6b7370"><h2>Stockbeheer is afgesloten</h2><p>Start het opnieuw met het icoon op je bureaublad. Je mag dit venster sluiten.</p></div>';
+  }
+}
+ping(); setInterval(ping, 10000);
+addEventListener('pagehide', ()=>navigator.sendBeacon('/api/bye'));
+async function setWindowMode(on){ await api('/api/window',{body:{on}}); toast(on?'Stockbeheer opent voortaan in een eigen venster':'Stockbeheer opent voortaan in je gewone browser'); }
 
 async function checkBackup(){
   try{ const s=await api('/api/settings'); if(!s.last_backup) return;

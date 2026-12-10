@@ -10,7 +10,7 @@ import base64, csv, hashlib, re, io, json, os, shutil, subprocess, sys, socket, 
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.11.1"
+VERSION = "1.12.0"
 # Waar het programma naar updates kijkt (GitHub). Leeg = geen automatische updates.
 UPDATE_MANIFEST = os.environ.get("UPDATE_MANIFEST", "https://raw.githubusercontent.com/davevh/stockbeheer/main/update.json")
 UPDATE_FILES = ("app.py", "start.bat", "static/index.html")  # alleen deze bestanden mag een update vervangen
@@ -1471,6 +1471,67 @@ def make_shortcut(db):
     return {"ok": True, "name": env["SB_NAME"]}
 
 
+# ---------------------------------------------------------------- eigen venster + vanzelf afsluiten
+def browser_candidates():
+    if os.name == "nt":
+        env = os.environ.get
+        return [os.path.join(env("LOCALAPPDATA", ""), r"Google\Chrome\Application\chrome.exe"),
+                os.path.join(env("PROGRAMFILES", ""), r"Google\Chrome\Application\chrome.exe"),
+                os.path.join(env("PROGRAMFILES(X86)", ""), r"Google\Chrome\Application\chrome.exe"),
+                os.path.join(env("PROGRAMFILES(X86)", ""), r"Microsoft\Edge\Application\msedge.exe"),
+                os.path.join(env("PROGRAMFILES", ""), r"Microsoft\Edge\Application\msedge.exe")]
+    if sys.platform == "darwin":
+        return ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"]
+    return ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/microsoft-edge"]
+
+
+def open_ui(url):
+    """Open Stockbeheer in een eigen venster (zonder tabbladen), los van de gewone browser."""
+    if os.environ.get("NO_BROWSER"):
+        return
+    try:
+        db_ = Handler.db
+        app_mode = (get_setting(db_, "app_window", "1") if db_ else "1") != "0"
+    except Exception:
+        app_mode = True
+    if app_mode:
+        exe = next((b for b in browser_candidates() if b and os.path.exists(b)), None)
+        if exe:
+            profile = os.path.join(HOME, "venster")  # eigen profiel = eigen venster, sluit niet mee met de gewone browser
+            args = [exe, f"--app={url}", f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
+                    "--window-size=1400,900", "--disable-features=Translate"]
+            try:
+                kw = {"creationflags": subprocess.DETACHED_PROCESS} if os.name == "nt" else {"start_new_session": True}
+                subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw)
+                return
+            except Exception as e:
+                print("Eigen venster openen mislukt, gewone browser wordt gebruikt:", e)
+    webbrowser.open(url)
+
+
+ALIVE = {"last": None, "bye": None}
+SERVER = {"srv": None}
+
+
+def watchdog():
+    """Stopt het programma (met back-up) als er geen venster meer open is."""
+    prev = time.time()
+    while True:
+        time.sleep(3)
+        now = time.time()
+        if now - prev > 20:  # pc stond in slaapstand: opnieuw beginnen tellen
+            if ALIVE["last"]:
+                ALIVE["last"] = now
+            ALIVE["bye"] = None
+        prev = now
+        gone = (ALIVE["bye"] and now > ALIVE["bye"]) or (ALIVE["last"] and now - ALIVE["last"] > 150)
+        if gone and not RESTARTING and SERVER["srv"]:
+            print("Geen venster meer open: Stockbeheer sluit af")
+            SERVER["srv"].shutdown()
+            return
+
+
 # ---------------------------------------------------------------- web
 class Handler(BaseHTTPRequestHandler):
     db = None
@@ -1507,6 +1568,8 @@ class Handler(BaseHTTPRequestHandler):
         qs = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
         db = self.db
         try:
+            if u.path == "/favicon.ico":
+                return self.send(200, base64.b64decode("".join(ICON_ICO)), "image/x-icon")
             if u.path in ("/", "/index.html"):
                 with open(os.path.join(RES, "static", "index.html"), "rb") as f:
                     return self.send(200, f.read(), "text/html; charset=utf-8")
@@ -1634,7 +1697,7 @@ class Handler(BaseHTTPRequestHandler):
             return ("kwartaaloverzicht.csv", to_csv(hdr, [[r["name"], r["color"], r["price"], r["begin"]] +
                     [r[f"{a}{q}"] for q in range(1, 5) for a in ("in", "out", "rest")] + [r["corr"], r["end"], round(r["value"], 2)] for r in data]))
         if m == "GET" and path == "/api/settings":
-            return {"version": VERSION, "windows": os.name == "nt", "has_previous": os.path.exists(os.path.join(BASE, "vorige_versie", "app.py")),
+            return {"version": VERSION, "windows": os.name == "nt", "app_window": get_setting(db, "app_window", "1") != "0", "has_previous": os.path.exists(os.path.join(BASE, "vorige_versie", "app.py")),
                     "backup_dir": backup_dir(db), "last_backup": get_setting(db, "last_backup"),
                     "onfact_company": get_setting(db, "onfact_company"), "onfact_key_set": bool(get_setting(db, "onfact_key")),
                     "backups": list_backups(db)}
@@ -1764,6 +1827,16 @@ class Handler(BaseHTTPRequestHandler):
             rollback_update()
             restart(self.server)
             return {"ok": True}
+        if path == "/api/ping":
+            ALIVE["last"], ALIVE["bye"] = time.time(), None
+            return {"ok": True}
+        if path == "/api/bye":
+            ALIVE["bye"] = time.time() + 6  # herladen van de pagina stuurt meteen weer een ping
+            return {"ok": True}
+        if m == "POST" and path == "/api/window":
+            db.execute("INSERT OR REPLACE INTO settings VALUES('app_window',?)", ("1" if self.body().get("on") else "0",))
+            db.commit()
+            return {"ok": True}
         if m == "POST" and path == "/api/quit":
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return {"ok": True}
@@ -1802,7 +1875,7 @@ def main():
     url = f"http://127.0.0.1:{PORT}"
     with socket.socket() as sck:  # draait het al? Dan enkel de browser openen
         if sck.connect_ex(("127.0.0.1", PORT)) == 0:
-            webbrowser.open(url)
+            open_ui(url)
             return
     if not os.path.exists(DB_PATH) and os.path.exists(SEED):
         os.makedirs(DATA, exist_ok=True)
@@ -1823,9 +1896,10 @@ def main():
             time.sleep(0.5)
     else:
         raise SystemExit("Poort 8765 is bezet")
+    SERVER["srv"] = srv
+    threading.Thread(target=watchdog, daemon=True).start()
     print(f"Stockbeheer draait op {url}  (sluit dit venster om te stoppen)")
-    if not os.environ.get("NO_BROWSER"):
-        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+    threading.Timer(0.8, lambda: open_ui(url)).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

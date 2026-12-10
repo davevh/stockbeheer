@@ -1,6 +1,6 @@
 {
-  "version": "1.11.1",
-  "notes": "Tellijst maken: keuze tussen PDF (afdrukken) en Excel, voor één groep of alle groepen",
-  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.11.1.zip",
-  "sha256": "03f079dd8f87e5a5909da16dbf47baf34aebe5317d9f7490a91427bc9ff69b9b"
+  "version": "1.12.0",
+  "notes": "Stockbeheer opent in een eigen venster (los van je browser) en sluit vanzelf netjes af met een back-up als je het venster sluit",
+  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.12.0.zip",
+  "sha256": "071b24de270d199dd571dc1b6f117e99e7c02faa76a000602966083f27b1d583"
 }

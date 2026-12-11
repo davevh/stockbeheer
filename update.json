@@ -1,6 +1,6 @@
 {
-  "version": "1.13.0",
-  "notes": "Verkopen en creditnota's uit onFact automatisch van de stock (na goedkeuring), samengestelde artikels, en aankoopfacturen optioneel naar onFact met PDF als bijlage.",
-  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.13.0.zip",
-  "sha256": "7b8df9acc4ae4fec1db28942925def2a203da7a7aae9e8d0efce30808bb02326"
+  "version": "1.13.1",
+  "notes": "Kwartaaloverzicht: totaal in en uit voor het hele jaar (bovenaan, in de tabel en in de Excel-export).",
+  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.13.1.zip",
+  "sha256": "ca5a2884d2bd74071b444c85c25cd35adcd2ab921afd281b84e117eaa41b5c3d"
 }

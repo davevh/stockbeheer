@@ -10,7 +10,7 @@ import base64, csv, hashlib, re, io, json, os, shutil, subprocess, sys, socket, 
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.13.0"
+VERSION = "1.13.1"
 # Waar het programma naar updates kijkt (GitHub). Leeg = geen automatische updates.
 UPDATE_MANIFEST = os.environ.get("UPDATE_MANIFEST", "https://raw.githubusercontent.com/davevh/stockbeheer/main/update.json")
 UPDATE_FILES = ("app.py", "start.bat", "static/index.html")  # alleen deze bestanden mag een update vervangen
@@ -151,6 +151,8 @@ def quarter_overview(db, group_id, year):
             corr += qc
             r[f"in{q}"], r[f"out{q}"], r[f"rest{q}"] = qin, qout, run
         r["corr"], r["end"], r["value"] = corr, run, run * (p["purchase_price"] or 0)
+        r["in_y"] = sum(r[f"in{q}"] for q in range(1, 5))
+        r["out_y"] = sum(r[f"out{q}"] for q in range(1, 5))
         out.append(r)
     return out
 
@@ -1042,15 +1044,15 @@ def stock_xlsx(db, group_id, instock):
 def quarter_xlsx(db, group_id, year):
     d = quarter_overview(db, group_id, year)
     g = (db.execute("SELECT name FROM groups WHERE id=?", (group_id,)).fetchone() or [""])[0]
-    hdr = [("Artikel", 1), ("Kleur", 1), ("IKP", 1), ("Begin", 1)] + [(f"{a} K{q}", 1) for q in range(1, 5) for a in ("In", "Uit", "Rest")] + [("Correcties", 1), ("Eind", 1), ("Waarde", 1)]
+    hdr = [("Artikel", 1), ("Kleur", 1), ("IKP", 1), ("Begin", 1)] + [(f"{a} K{q}", 1) for q in range(1, 5) for a in ("In", "Uit", "Rest")] + [("In jaar", 1), ("Uit jaar", 1), ("Correcties", 1), ("Eind", 1), ("Waarde", 1)]
     r = [[(f"Kwartaaloverzicht {g} {year}", 6)], [], [], hdr]
     for x in d:
         r.append([x["name"], x["color"], (x["price"], 2), (x["begin"], 4)] + [(x[f"{a}{q}"], 4) for q in range(1, 5) for a in ("in", "out", "rest")]
-                 + [(x["corr"], 4), (x["end"], 4), (round(x["value"], 2), 2)])
+                 + [(x["in_y"], 5), (x["out_y"], 5), (x["corr"], 4), (x["end"], 4), (round(x["value"], 2), 2)])
     tot = lambda k: sum(x[k] for x in d)
     r += [[], [("Totaal", 1), "", "", (tot("begin"), 5)] + [(tot(f"{a}{q}"), 5) for q in range(1, 5) for a in ("in", "out", "rest")]
-          + [(tot("corr"), 5), (tot("end"), 5), (round(tot("value"), 2), 3)]]
-    return make_xlsx(r, [24, 12, 10, 8] + [7] * 12 + [10, 8, 12], "Kwartaal")
+          + [(tot("in_y"), 5), (tot("out_y"), 5), (tot("corr"), 5), (tot("end"), 5), (round(tot("value"), 2), 3)]]
+    return make_xlsx(r, [24, 12, 10, 8] + [7] * 12 + [9, 9, 10, 8, 12], "Kwartaal")
 
 
 def low_xlsx(db):
@@ -1912,9 +1914,9 @@ class Handler(BaseHTTPRequestHandler):
                   round(p["stock"] * p["purchase_price"], 2), p["min_stock"] if p["min_active"] else ""] for p in data]))
         if m == "GET" and path == "/api/export/quarter.csv":
             data = quarter_overview(db, g, qs.get("year", date.today().year))
-            hdr = ["Artikel", "Kleur", "IKP", "Begin"] + [f"{a} K{q}" for q in range(1, 5) for a in ("In", "Uit", "Rest")] + ["Correcties", "Eind", "Waarde"]
+            hdr = ["Artikel", "Kleur", "IKP", "Begin"] + [f"{a} K{q}" for q in range(1, 5) for a in ("In", "Uit", "Rest")] + ["In jaar", "Uit jaar", "Correcties", "Eind", "Waarde"]
             return ("kwartaaloverzicht.csv", to_csv(hdr, [[r["name"], r["color"], r["price"], r["begin"]] +
-                    [r[f"{a}{q}"] for q in range(1, 5) for a in ("in", "out", "rest")] + [r["corr"], r["end"], round(r["value"], 2)] for r in data]))
+                    [r[f"{a}{q}"] for q in range(1, 5) for a in ("in", "out", "rest")] + [r["in_y"], r["out_y"], r["corr"], r["end"], round(r["value"], 2)] for r in data]))
         if m == "GET" and path == "/api/settings":
             return {"version": VERSION, "windows": os.name == "nt", "app_window": get_setting(db, "app_window", "1") != "0", "has_previous": os.path.exists(os.path.join(BASE, "vorige_versie", "app.py")),
                     "backup_dir": backup_dir(db), "last_backup": get_setting(db, "last_backup"),

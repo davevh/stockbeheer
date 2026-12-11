@@ -141,6 +141,7 @@ details{margin-top:8px}summary{cursor:pointer;font-weight:500;padding:4px 0}
     <button data-v="inv">Inventarislijst</button>
     <button data-v="order">Bestellen</button>
     <button data-v="purchase">Aankoopfacturen</button>
+    <button data-v="sales">Verkopen onFact</button>
     <button data-v="onfact">Import uit onFact</button>
     <button data-v="settings">Back-up &amp; instellingen</button>
   </nav>
@@ -192,7 +193,7 @@ document.querySelector('.content').addEventListener('scroll',()=>{ const v=$('#v
 async function render(){
   $('#vtip').style.opacity=0;
   $('#stats').innerHTML=''; $('#warn').innerHTML=''; $('#view').style.background=''; $('#view').style.border='';
-  ({order:vOrder, inv:vInv, purchase:vPurchase, dash:vDash, stock:vStock, quarter:vQuarter, prices:vPrices, count:vCount, low:vLow, onfact:vOnfact, settings:vSettings})[S.view]();
+  ({sales:vSales, order:vOrder, inv:vInv, purchase:vPurchase, dash:vDash, stock:vStock, quarter:vQuarter, prices:vPrices, count:vCount, low:vLow, onfact:vOnfact, settings:vSettings})[S.view]();
   checkBackup();
 }
 
@@ -256,7 +257,7 @@ async function showProduct(id){
    <table class="hist"><thead><tr><th>Datum</th><th>Soort</th><th class="r">Aantal</th><th>Opmerking</th><th></th></tr></thead><tbody>
    ${h.map(m=>`<tr><td>${m.date}</td><td>${KIND[m.kind]||m.kind}</td><td class="r">${n(m.qty)}</td><td>${esc(m.note)}</td><td><button class="btn sm" title="Boeking verwijderen" onclick="delMove(${m.id},${id})">×</button></td></tr>`).join('') || '<tr><td colspan=5 class="note">Nog geen boekingen</td></tr>'}
    </tbody></table></div>
-   <div class="foot"><button class="btn" onclick="archive(${id})">Artikel verwijderen</button><button class="btn" onclick="editProduct(${id})">Bewerken</button><button class="btn pri" onclick="book(${id},'in')">Boeken</button></div>`);
+   <div class="foot"><button class="btn" onclick="archive(${id})">Artikel verwijderen</button><button class="btn" onclick="editComponents(${id})">Samengesteld uit…</button><button class="btn" onclick="editProduct(${id})">Bewerken</button><button class="btn pri" onclick="book(${id},'in')">Boeken</button></div>`);
 }
 async function delMove(mid,pid){ if(!confirm('Deze boeking verwijderen?')) return; await api('/api/movements/'+mid,{method:'DELETE'}); toast('Boeking verwijderd'); await loadGroups(); S.list=null; showProduct(pid); if(S.view==='stock') vStockTable(); }
 async function archive(id){ if(!confirm('Artikel verbergen uit alle lijsten? (de historiek blijft bewaard)')) return; await api('/api/products/'+id,{method:'DELETE'}); close_(); await loadGroups(); refresh(); }
@@ -682,8 +683,9 @@ async function vPurchase(){
   const docs = await api('/api/purchase/docs');
   $('#view').innerHTML = `<div class="section"><h3>Zo werkt het</h3><p class="note">1. Laad de PDF-factuur van je leverancier op.<br>2. Je ziet alle lijnen met aantal en prijs. Per lijn kies je: koppelen aan een bestaand artikel, nieuw artikel aanmaken of overslaan.<br>3. Klik op Inboeken: de aantallen komen in je stock. Er wordt eerst een back-up gemaakt.</p>
      <p class="note">Een volgende keer herkent het programma de artikelcodes van die leverancier vanzelf. Een factuur die al ingeboekt werd, wordt gemeld.</p></div>
-    <div class="section"><h3>Ingeboekte facturen</h3>${docs.length?`<table class="hist"><thead><tr><th>Datum</th><th>Leverancier</th><th>Factuur</th><th class="r">Lijnen</th><th class="r">Totaal</th><th>Ingeboekt op</th></tr></thead><tbody>
-      ${docs.map(d=>`<tr><td>${d.date||''}</td><td>${esc(d.supplier)}</td><td>${esc(d.number)}</td><td class="r">${d.lines}</td><td class="r">${d.total!=null?eur.format(d.total):''}</td><td class="note">${d.created}</td></tr>`).join('')}</tbody></table>`:'<p class="note">Nog geen facturen ingeboekt.</p>'}</div>`;
+    <div class="section"><h3>Ingeboekte facturen</h3>${docs.length?`<table class="hist"><thead><tr><th>Datum</th><th>Leverancier</th><th>Factuur</th><th class="r">Lijnen</th><th class="r">Totaal</th><th>Ingeboekt op</th><th>onFact</th></tr></thead><tbody>
+      ${docs.map(d=>`<tr><td>${d.date||''}</td><td>${esc(d.supplier)}</td><td>${esc(d.number)}</td><td class="r">${d.lines}</td><td class="r">${d.total!=null?eur.format(d.total):''}</td><td class="note">${d.created}</td>
+        <td>${d.onfact_id?`<span class="pill ok">doorgestuurd</span> <button class="btn sm" onclick="pfDelOnfact(${d.onfact_id})">×</button>`:''}</td></tr>`).join('')}</tbody></table>`:'<p class="note">Nog geen facturen ingeboekt.</p>'}</div>`;
 }
 function pfUpload(input){
   const f=input.files[0]; if(!f) return;
@@ -691,6 +693,7 @@ function pfUpload(input){
   const r=new FileReader();
   r.onload=async()=>{
     $('#view').innerHTML='<div class="empty">Factuur lezen… (de eerste keer wordt de PDF-lezer gedownload)</div>';
+    PF.pdf = r.result;
     try{ PF.inv = await api('/api/purchase/parse',{body:{name:f.name, data:r.result}}); }
     catch(e){ $('#view').innerHTML=`<div class="empty">${esc(e.message)}</div>`; return; }
     const sg = S.groups.find(x=>x.name.toLowerCase()===PF.inv.supplier.toLowerCase());
@@ -730,6 +733,8 @@ function pfPreview(){
       <div class="f"><label>Factuurnummer</label><input value="${esc(v.number)}" oninput="PF.inv.number=this.value"></div>
       <div class="f"><label>Factuurdatum (datum van de boeking)</label><input type="date" value="${v.date}" oninput="PF.inv.date=this.value"></div></div>
     <label class="chk"><input type="checkbox" ${v.update_prices?'checked':''} onchange="PF.inv.update_prices=this.checked"> Aankoopprijs van gekoppelde artikels bijwerken met de prijs op deze factuur</label>
+    ${v.onfact_ready?`<div style="margin-top:6px"><label class="chk"><input type="checkbox" ${v.to_onfact?'checked':''} onchange="PF.inv.to_onfact=this.checked;pfPreview()"> Ook als aankoop naar onFact sturen, met alle lijnen en de PDF als bijlage (wordt per leverancier onthouden)</label>
+      ${v.to_onfact?`<span class="note" style="margin-left:24px">btw op de lijnen: <input class="cell" style="width:50px" type="number" value="${v.vat_rate??0}" oninput="PF.inv.vat_rate=+this.value"> % <span class="note">(buitenlandse leverancier binnen de EU: meestal 0)</span></span>`:''}</div>`:''}
     <div style="margin-top:8px" class="note">Nieuwe artikels standaard in groep ${gsel(v.group,"pfAllGroups(this.value)")}</div></div>
     <table><thead><tr><th>Code</th><th>Omschrijving</th><th class="r">Aantal</th><th class="r">Prijs</th><th class="r">Subtotaal</th><th>Wat gebeurt er?</th></tr></thead><tbody>
     ${v.lines.map((l,i)=>`<tr style="${l.choice==='skip'?'opacity:.45':''}"><td>${esc(l.code)}</td><td style="white-space:normal;min-width:240px">${esc(l.desc)}</td>
@@ -758,6 +763,7 @@ async function pfSearchRun(i){
   $('#pfres').innerHTML = r.length?`<table class="hist"><tbody>${r.slice(0,30).map(p=>`<tr><td>${esc(p.name)} ${esc(p.color)}</td><td class="note">${esc(p.group_name)}</td><td class="act"><button class="btn sm" onclick="pfPick(${i},${p.id},'${esc((p.name+' '+p.color).trim()+' ('+p.group_name+')').replace(/'/g,"&#39;")}')">Kiezen</button></td></tr>`).join('')}</tbody></table>`:'<p class="note">Niets gevonden.</p>';
 }
 function pfPick(i,id,label){ const l=PF.inv.lines[i]; (l.extra=l.extra||[]).push({id,label}); l.choice='p:'+id; close_(); pfPreview(); }
+async function pfDelOnfact(id){ if(!confirm('Deze aankoop verwijderen uit onFact? De stock in Stockbeheer blijft ongewijzigd.')) return; await api('/api/purchase/onfact_delete',{body:{onfact_id:id}}); close_(); toast('Aankoop verwijderd uit onFact'); if(S.view==='purchase') vPurchase(); }
 async function pfApply(){
   const v=PF.inv;
   if(v.duplicate && !confirm('Deze factuur werd al ingeboekt. Toch opnieuw inboeken (aantallen worden dubbel geteld)?')) return;
@@ -765,8 +771,13 @@ async function pfApply(){
     if(l.choice==='skip') b.action='skip'; else if(l.choice==='new'){ b.action='new'; b.group_id=l.group_id; } else { b.action='link'; b.product_id=+l.choice.slice(2); }
     return b; });
   if(lines.some(l=>l.action==='new' && !l.group_id)) return toast('Kies een groep voor de nieuwe artikels',true);
-  const r=await api('/api/purchase/apply',{body:{supplier:v.supplier, number:v.number, date:v.date, total:v.total, file_name:v.file_name, update_prices:v.update_prices, lines}});
+  if(v.to_onfact && !confirm(`Na het inboeken wordt deze factuur ook als aankoop in onFact aangemaakt (${lines.filter(l=>l.action!=='skip').length} lijnen + PDF). Doorgaan?`)) return;
+  const r=await api('/api/purchase/apply',{body:{supplier:v.supplier, number:v.number, date:v.date, total:v.total, file_name:v.file_name, update_prices:v.update_prices, lines,
+    to_onfact:!!v.to_onfact, vat_rate:v.vat_rate||0, pdf:v.to_onfact?PF.pdf:null}});
   toast(`Ingeboekt: ${r.in} lijnen${r.nieuw?`, ${r.nieuw} nieuwe artikels`:''}${r.overgeslagen?`, ${r.overgeslagen} overgeslagen`:''}`);
+  if(r.onfact) modal(`<h2>Aankoop staat in onFact</h2><div class="body"><p>Leverancier: <b>${esc(r.onfact.contact||'')}</b><br>Aankoop-id in onFact: ${r.onfact.onfact_id}<br>${esc(r.onfact.attachment)}</p><p class="note">Kijk de aankoop even na in onFact. Klopt er iets niet, dan kan je ze hier meteen terug verwijderen.</p></div>
+    <div class="foot"><button class="btn" onclick="pfDelOnfact(${r.onfact.onfact_id})">Verwijderen uit onFact</button><button class="btn pri" onclick="close_()">OK</button></div>`);
+  if(r.onfact_error) modal(`<h2>Niet naar onFact gestuurd</h2><div class="body"><p>De factuur is wel ingeboekt in je stock, maar onFact gaf een fout:</p><p class="note">${esc(r.onfact_error)}</p></div><div class="foot"><button class="btn pri" onclick="close_()">OK</button></div>`);
   PF.inv=null; await loadGroups(); render();
 }
 
@@ -930,6 +941,98 @@ async function orSaveLines(id){
   if(!upd.length) return toast('Geen wijzigingen');
   await api(`/api/orders/${id}/lines`,{body:{update:upd}}); toast('Bestelling aangepast'); loadGroups(); orDetail(id);
 }
+
+
+/* ------------- VERKOPEN UIT ONFACT ------------- */
+const SL = {data:null, choice:{}};
+async function vSales(){
+  $('#bar').innerHTML = `<h1>Verkopen onFact<small>facturen en creditnota's → stock, na goedkeuring</small></h1>
+    <button class="btn pri" onclick="slFetch()">Nieuwe facturen ophalen</button>`;
+  const d = SL.data = await api('/api/sales');
+  const ready = d.pending.filter(x=>x.complete);
+  $('#stats').innerHTML = `<div class="stat"><div>Te verwerken</div><b>${d.pending.length}</b></div><div class="stat"><div>Volledig herkend</div><b>${ready.length}</b></div>`;
+  const opts=(l,di,i)=>{ let o=''; const key=`${di}:${i}`, cur=SL.choice[key] ?? (l.match?String(l.match.id):'');
+    if(l.match) o+=`<option value="${l.match.id}">✓ ${esc(l.match.label)} · ${esc(l.match.how)}</option>`;
+    (l.suggestions||[]).forEach(s=>o+=`<option value="${s.id}">Koppelen aan: ${esc(s.label)}</option>`);
+    (l.extra||[]).forEach(s=>o+=`<option value="${s.id}">Koppelen aan: ${esc(s.label)}</option>`);
+    o = (l.match?'':`<option value="">— kies een artikel —</option>`) + o + `<option value="skip">Niet van stock (dienst, transport…)</option><option value="search">Ander artikel zoeken…</option>`;
+    return o.replace(`value="${cur}"`,`value="${cur}" selected`); };
+  $('#view').innerHTML = `<div class="section"><div style="display:flex;gap:12px;align-items:end;flex-wrap:wrap">
+      <div class="f" style="margin:0"><label>Verkopen verwerken vanaf</label><input type="date" value="${d.since}" onchange="slSince(this.value)"></div>
+      <p class="note" style="margin:0;flex:1">Kies de dag vanaf wanneer facturen uit onFact van je stock gaan, bv. de dag na je laatste telling. Oudere facturen worden niet opgehaald.</p>
+      ${ready.length?`<button class="btn" onclick="slApproveAll()">Alle volledig herkende goedkeuren (${ready.length})</button>`:''}</div></div>
+    ${!d.pending.length?'<div class="empty">Niets te verwerken. Klik op "Nieuwe facturen ophalen".</div>':''}
+    ${d.pending.map((doc,di)=>`<div class="section">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><h3 style="margin:0 auto 0 0">${doc.kind==='creditnota'?'↩ Creditnota':'Factuur'} ${esc(doc.number)} <span class="note">· ${doc.date} · ${esc(doc.customer||'')}</span></h3>
+        ${doc.complete?'<span class="pill ok">alles herkend</span>':'<span class="pill low">nakijken</span>'}
+        <button class="btn sm" onclick="slApply(${di},true)">Negeren</button><button class="btn sm pri" onclick="slApply(${di},false)">Goedkeuren</button></div>
+      <table class="hist" style="margin-top:6px"><thead><tr><th>Op de factuur</th><th class="r">Aantal</th><th>Artikel in Stockbeheer</th></tr></thead><tbody>
+      ${doc.lines.map((l,i)=>`<tr><td style="white-space:normal">${esc(l.name)}${l.text?`<div class="note">${esc(l.text)}</div>`:''}</td><td class="r">${doc.kind==='creditnota'?'+':'−'}${nf.format(l.quantity)}</td>
+        <td><select class="btn sm" style="max-width:380px" onchange="slChoose(${di},${i},this.value)">${opts(l,di,i)}</select>
+        ${l.match && l.match.parts && l.match.parts.length && (SL.choice[`${di}:${i}`]??String(l.match.id))===String(l.match.id)?`<div class="note">samengesteld → ${l.match.parts.map(esc).join(', ')}</div>`:''}</td></tr>`).join('')}</tbody></table></div>`).join('')}
+    ${d.done.length?`<details class="section"><summary>Laatst verwerkt</summary><table class="hist"><tbody>${d.done.map(x=>`<tr><td>${x.date}</td><td>${x.kind} ${esc(x.number)}</td><td>${esc(x.customer||'')}</td><td class="note">${x.status}</td></tr>`).join('')}</tbody></table></details>`:''}`;
+}
+async function slSince(v){ await api('/api/sales/since',{body:{since:v}}); toast('Datum opgeslagen'); }
+async function slFetch(){
+  $('#view').innerHTML='<div class="empty" id="slprog">Facturen ophalen uit onFact…</div>';
+  try{ const r=await ofJob('/api/sales/fetch',{}, t=>{ const e=$('#slprog'); if(e) e.textContent=t; }); toast(`${r.new} nieuwe document(en) opgehaald`); }catch(e){}
+  vSales();
+}
+function slChoose(di,i,v){
+  if(v==='search'){ SL.searchFor=[di,i]; return slSearch(); }
+  SL.choice[`${di}:${i}`]=v; vSalesKeep();
+}
+function vSalesKeep(){ const y=document.querySelector('.content').scrollTop; vSales().then(()=>document.querySelector('.content').scrollTop=y); }
+function slSearch(){
+  const [di,i]=SL.searchFor, l=SL.data.pending[di].lines[i];
+  modal(`<h2>Artikel zoeken</h2><div class="sub">${esc(l.name)}</div><div class="body"><input class="search" style="width:100%" id="slq" oninput="slSearchRun()"><div id="slres" style="margin-top:10px"></div></div>
+    <div class="foot"><button class="btn" onclick="close_();vSalesKeep()">Annuleren</button></div>`);
+  $('#slq').value=l.name.split(' ').slice(0,3).join(' '); slSearchRun();
+}
+async function slSearchRun(){
+  const q=$('#slq').value.trim(); if(q.length<2) return;
+  const r=await api('/api/products?q='+encodeURIComponent(q)); SL.found=r;
+  $('#slres').innerHTML=r.length?`<table class="hist"><tbody>${r.slice(0,30).map((p,k)=>`<tr><td>${esc(p.name)} ${esc(p.color)}</td><td class="note">${esc(p.group_name)}</td><td class="act"><button class="btn sm" onclick="slPick(${k})">Kiezen</button></td></tr>`).join('')}</tbody></table>`:'<p class="note">Niets gevonden.</p>';
+}
+function slPick(k){ const p=SL.found[k], [di,i]=SL.searchFor, l=SL.data.pending[di].lines[i];
+  SL.choice[`${di}:${i}`]=String(p.id); (l.extra=l.extra||[]).push({id:p.id,label:`${p.name} ${p.color} (${p.group_name})`});
+  close_(); vSalesKeep(); }
+function slChoices(di){ const doc=SL.data.pending[di], ch={}; doc.lines.forEach((l,i)=>{ const v=SL.choice[`${di}:${i}`] ?? (l.match?String(l.match.id):''); ch[i]=v; }); return ch; }
+async function slApply(di, ignore){
+  const doc=SL.data.pending[di];
+  if(!ignore){ const ch=slChoices(di); const open=Object.values(ch).filter(v=>!v).length;
+    if(open) return toast(`Nog ${open} lijn(en) zonder artikel: kies een artikel of "Niet van stock"`,true);
+    await api('/api/sales/apply',{body:{kind:doc.kind, onfact_id:doc.onfact_id, choices:ch}}); toast(`${doc.kind} ${doc.number} geboekt`);
+  } else { if(!confirm(`${doc.kind} ${doc.number} negeren? Er wordt niets geboekt.`)) return; await api('/api/sales/apply',{body:{kind:doc.kind, onfact_id:doc.onfact_id, ignore:true}}); }
+  Object.keys(SL.choice).forEach(k=>delete SL.choice[k]); await loadGroups(); vSales();
+}
+async function slApproveAll(){
+  const ready=SL.data.pending.map((d,i)=>[d,i]).filter(([d])=>d.complete);
+  if(!confirm(`${ready.length} volledig herkende document(en) goedkeuren?`)) return;
+  for(const [d,i] of ready) await api('/api/sales/apply',{body:{kind:d.kind, onfact_id:d.onfact_id, choices:slChoices(i)}});
+  toast(`${ready.length} document(en) geboekt`); Object.keys(SL.choice).forEach(k=>delete SL.choice[k]); await loadGroups(); vSales();
+}
+
+/* ------------- SAMENGESTELDE ARTIKELS ------------- */
+async function editComponents(pid){
+  const p=await findP(pid); const comps=await api('/api/components?product='+pid);
+  SL.comp={pid, items:comps.map(c=>({child_id:c.child_id, qty:c.qty, label:`${c.name} ${c.color} (${c.group_name})`}))};
+  compRender(p);
+}
+function compRender(p){
+  const c=SL.comp;
+  modal(`<h2>Samengesteld artikel</h2><div class="sub">${esc(p?p.name+' '+p.color:'')} · verkoop je dit artikel, dan gaan deze onderdelen van de stock</div><div class="body">
+    ${c.items.length?`<table class="hist"><tbody>${c.items.map((x,i)=>`<tr><td>${esc(x.label)}</td><td class="r"><input class="cell" style="width:60px" type="number" min="0" step="any" value="${x.qty}" onchange="SL.comp.items[${i}].qty=+this.value"></td><td class="act"><button class="btn sm" onclick="SL.comp.items.splice(${i},1);compRender()">×</button></td></tr>`).join('')}</tbody></table>`:'<p class="note">Nog geen onderdelen: dit is een gewoon artikel.</p>'}
+    <input class="search" style="width:100%;margin-top:10px" id="cpq" placeholder="Onderdeel zoeken…" oninput="compSearch()"><div id="cpres"></div></div>
+    <div class="foot"><button class="btn" onclick="close_()">Annuleren</button><button class="btn pri" onclick="compSave()">Opslaan</button></div>`);
+  SL.compP=p||SL.compP;
+}
+async function compSearch(){ const q=$('#cpq').value.trim(); if(q.length<2){ $('#cpres').innerHTML=''; return; }
+  const r=await api('/api/products?q='+encodeURIComponent(q)); SL.cfound=r;
+  $('#cpres').innerHTML=`<table class="hist"><tbody>${r.slice(0,20).map((p,k)=>`<tr><td>${esc(p.name)} ${esc(p.color)}</td><td class="note">${esc(p.group_name)}</td><td class="act"><button class="btn sm" onclick="compAdd(${k})">Toevoegen</button></td></tr>`).join('')}</tbody></table>`; }
+function compAdd(k){ const p=SL.cfound[k]; if(p.id===SL.comp.pid) return toast('Een artikel kan geen onderdeel van zichzelf zijn',true);
+  if(!SL.comp.items.some(x=>x.child_id===p.id)) SL.comp.items.push({child_id:p.id, qty:1, label:`${p.name} ${p.color} (${p.group_name})`}); compRender(SL.compP); }
+async function compSave(){ await api('/api/components',{body:{product:SL.comp.pid, items:SL.comp.items}}); close_(); toast('Onderdelen opgeslagen'); }
 
 async function checkBackup(){
   try{ const s=await api('/api/settings'); if(!s.last_backup) return;

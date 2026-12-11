@@ -10,7 +10,7 @@ import base64, csv, hashlib, re, io, json, os, shutil, subprocess, sys, socket, 
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.12.1"
+VERSION = "1.13.0"
 # Waar het programma naar updates kijkt (GitHub). Leeg = geen automatische updates.
 UPDATE_MANIFEST = os.environ.get("UPDATE_MANIFEST", "https://raw.githubusercontent.com/davevh/stockbeheer/main/update.json")
 UPDATE_FILES = ("app.py", "start.bat", "static/index.html")  # alleen deze bestanden mag een update vervangen
@@ -48,6 +48,12 @@ CREATE TABLE IF NOT EXISTS orders(
 CREATE TABLE IF NOT EXISTS order_lines(
   id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id), product_id INTEGER NOT NULL REFERENCES products(id),
   qty REAL NOT NULL, received REAL DEFAULT 0, price REAL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS onfact_docs(
+  kind TEXT NOT NULL, onfact_id INTEGER NOT NULL, number TEXT, date TEXT, customer TEXT, status TEXT DEFAULT 'open',
+  data TEXT, created TEXT DEFAULT (datetime('now','localtime')), PRIMARY KEY(kind, onfact_id));
+CREATE TABLE IF NOT EXISTS line_links(key TEXT PRIMARY KEY, product_id INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS components(
+  parent_id INTEGER NOT NULL, child_id INTEGER NOT NULL, qty REAL NOT NULL DEFAULT 1, PRIMARY KEY(parent_id, child_id));
 CREATE TABLE IF NOT EXISTS purchase_docs(
   id INTEGER PRIMARY KEY, supplier TEXT NOT NULL, number TEXT NOT NULL, date TEXT, total REAL,
   lines INTEGER, file_name TEXT, created TEXT DEFAULT (datetime('now','localtime')));
@@ -66,6 +72,8 @@ def connect(path=DB_PATH):
         db.execute("ALTER TABLE products ADD COLUMN ean TEXT DEFAULT ''")
     if "sale_price" not in cols:
         db.execute("ALTER TABLE products ADD COLUMN sale_price REAL")
+    if "onfact_id" not in [r[1] for r in db.execute("PRAGMA table_info(purchase_docs)")]:
+        db.execute("ALTER TABLE purchase_docs ADD COLUMN onfact_id INTEGER")
     if "supplier" not in [r[1] for r in db.execute("PRAGMA table_info(groups)")]:
         db.execute("ALTER TABLE groups ADD COLUMN supplier TEXT DEFAULT ''")
     db.commit()
@@ -465,6 +473,193 @@ def to_csv(header, data):
     for r in data:
         w.writerow([fmt(v) for v in r])
     return buf.getvalue().encode("utf-8")
+
+
+# ---------------------------------------------------------------- onFact: verkopen → stock
+def onfact_send(db, method, path, payload):
+    with LOCK:
+        key, company = get_setting(db, "onfact_key"), get_setting(db, "onfact_company")
+    if not key or not company:
+        raise RuntimeError("Vul eerst de API-sleutel en Company UUID in bij Back-up & instellingen")
+    req = urllib.request.Request(ONFACT_URL + path, data=json.dumps(payload).encode() if payload is not None else None, method=method,
+                                 headers={"X-SESSION-KEY": key, "X-COMPANY-UUID": company, "Accept": "application/json", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=90) as r:
+            txt = r.read().decode()
+            return json.loads(txt) if txt.strip() else {}
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try:
+            detail = e.read().decode()[:400]
+        except Exception:
+            pass
+        raise RuntimeError(f"onFact weigerde ({e.code}): {detail or e.reason}")
+    except urllib.error.URLError:
+        raise RuntimeError("Geen verbinding met onFact: controleer de internetverbinding")
+
+
+def line_key(line):
+    if line.get("product_id"):
+        return f"pid:{line['product_id']}"
+    return "name:" + norm(of_text(line.get("name")))
+
+
+def match_sale_line(db, line, cache):
+    """Zoek het lokale artikel voor een factuurlijn: eerder gekoppeld, onFact-artikel, of code in de tekst."""
+    k = line_key(line)
+    r = db.execute("SELECT product_id FROM line_links WHERE key=?", (k,)).fetchone()
+    if r and db.execute("SELECT 1 FROM products WHERE id=? AND active=1", (r[0],)).fetchone():
+        return r[0], "onthouden"
+    if line.get("product_id"):
+        r = db.execute("SELECT id FROM products WHERE onfact_id=? AND active=1", (int(line["product_id"]),)).fetchone()
+        if r:
+            return r[0], "onFact-artikel"
+    text = (of_text(line.get("name")) + " " + of_text(line.get("text"))).strip()
+    words = set(re.findall(r"[A-Za-z0-9][A-Za-z0-9.\-/]{2,}", text))
+    if words:
+        if "codes" not in cache:
+            cache["codes"] = {}
+            for pid, code, ean in db.execute("SELECT id, code, ean FROM products WHERE active=1"):
+                for c in (code, ean):
+                    if c:
+                        cache["codes"].setdefault(c.strip().lower(), pid)
+            for sup, code, pid in db.execute("SELECT supplier, code, product_id FROM supplier_codes"):
+                cache["codes"].setdefault(code.strip().lower(), pid)
+        for w in words:
+            pid = cache["codes"].get(w.lower())
+            if pid:
+                return pid, "partnummer"
+    return None, ""
+
+
+def expand(db, pid, qty):
+    """Samengesteld artikel: geef de onderdelen terug in plaats van het artikel zelf."""
+    comps = db.execute("SELECT child_id, qty FROM components WHERE parent_id=?", (pid,)).fetchall()
+    if not comps:
+        return [(pid, qty)]
+    return [(c[0], c[1] * qty) for c in comps]
+
+
+def sales_fetch(db, progress=lambda t: None):
+    since = get_setting(db, "sales_since", "")
+    if not since:
+        raise RuntimeError("Kies eerst vanaf welke datum verkopen uit onFact verwerkt worden")
+    found = 0
+    for kind, path, lines_key in (("factuur", "invoices", "invoice_lines"), ("creditnota", "creditnotes", "creditnote_lines")):
+        progress(f"{kind.capitalize()}s ophalen uit onFact…")
+        docs = onfact_all(db, f"{path}.json", {"q": f'date >= "{since}"'})
+        with LOCK:
+            known = {r[0] for r in db.execute("SELECT onfact_id FROM onfact_docs WHERE kind=?", (kind,))}
+        new = [d for d in docs if d.get("id") not in known and not d.get("deleted") and (d.get("date") or "") >= since]
+        for n, d in enumerate(new):
+            progress(f"{kind.capitalize()} {n + 1} van {len(new)} lezen")
+            full = d if d.get(lines_key) else onfact_get(db, f"{path}/{d['id']}.json")
+            lines = [{"name": of_text(l.get("name")), "text": re.sub("<[^>]+>", " ", of_text(l.get("text")))[:200],
+                      "quantity": of_num(l.get("quantity")), "product_id": l.get("product_id"), "price": of_num(l.get("price"))}
+                     for l in (full.get(lines_key) or []) if of_num(l.get("quantity"))]
+            with LOCK:
+                db.execute("INSERT OR IGNORE INTO onfact_docs(kind,onfact_id,number,date,customer,data) VALUES(?,?,?,?,?,?)",
+                           (kind, d["id"], str(full.get("number_formatted") or full.get("number") or ""), (full.get("date") or "")[:10],
+                            full.get("customer_name") or "", json.dumps(lines)))
+                db.commit()
+            found += 1
+            time.sleep(0.35)
+    return {"new": found}
+
+
+def sales_pending(db):
+    out, cache = [], {}
+    for d in rows(db.execute("SELECT * FROM onfact_docs WHERE status='open' ORDER BY date, number")):
+        lines = json.loads(d["data"] or "[]")
+        for l in lines:
+            pid, how = match_sale_line(db, l, cache)
+            l["key"] = line_key(l)
+            l["match"] = None
+            if pid:
+                p = db.execute("SELECT p.name, p.color, g.name FROM products p JOIN groups g ON g.id=p.group_id WHERE p.id=?", (pid,)).fetchone()
+                parts = [f"{q:g}× " + " ".join(x for x in db.execute("SELECT name, color FROM products WHERE id=?", (c,)).fetchone() if x)
+                         for c, q in expand(db, pid, l["quantity"])] if db.execute("SELECT 1 FROM components WHERE parent_id=?", (pid,)).fetchone() else []
+                l["match"] = {"id": pid, "label": f"{p[0]} {p[1]}".strip() + f" ({p[2]})", "how": how, "parts": parts}
+            else:
+                l["suggestions"] = suggest_products(db, l["name"] + " " + l["text"])
+        d["lines"] = lines
+        d["complete"] = all(l["match"] for l in lines)
+        del d["data"]
+        out.append(d)
+    return out
+
+
+def sales_apply(db, kind, onfact_id, choices, ignore=False):
+    d = db.execute("SELECT * FROM onfact_docs WHERE kind=? AND onfact_id=?", (kind, onfact_id)).fetchone()
+    if not d or d["status"] != "open":
+        raise RuntimeError("Dit document werd al verwerkt")
+    if ignore:
+        db.execute("UPDATE onfact_docs SET status='genegeerd' WHERE kind=? AND onfact_id=?", (kind, onfact_id))
+        db.commit()
+        return {"ok": True}
+    lines = json.loads(d["data"] or "[]")
+    sign = -1 if kind == "factuur" else 1  # factuur: stock eruit; creditnota: retour, stock erbij
+    n = 0
+    for i, l in enumerate(lines):
+        ch = (choices or {}).get(str(i))
+        if ch == "skip":
+            continue
+        pid = int(ch) if ch else None
+        if not pid:
+            continue
+        db.execute("INSERT OR REPLACE INTO line_links VALUES(?,?)", (line_key(l), pid))
+        for cid, q in expand(db, pid, l["quantity"]):
+            db.execute("INSERT INTO movements(product_id,date,qty,kind,note) VALUES(?,?,?,?,?)",
+                       (cid, d["date"] or date.today().isoformat(), sign * q, "out",
+                        f"onFact {kind} {d['number']} {d['customer'] or ''}".strip()))
+        n += 1
+    db.execute("UPDATE onfact_docs SET status='geboekt' WHERE kind=? AND onfact_id=?", (kind, onfact_id))
+    db.commit()
+    return {"lines": n}
+
+
+# ---------------------------------------------------------------- onFact: aankoop doorsturen
+def find_supplier(db, name, vat=""):
+    if vat:
+        v = re.sub(r"[^A-Za-z0-9]", "", vat)
+        for c in onfact_get(db, "contacts.json", {"limit": 20, "q": f'vat:"*{v[-8:]}*"'}).get("items", []):
+            if re.sub(r"[^A-Za-z0-9]", "", c.get("vat") or "").endswith(v[-8:]):
+                return c
+    first = name.split()[0] if name.split() else name
+    items = onfact_get(db, "contacts.json", {"limit": 50, "q": f'name:"*{first}*"'}).get("items", [])
+    items = [c for c in items if not c.get("deleted")]
+    exact = [c for c in items if norm(c.get("name", "")) == norm(name)]
+    sup = [c for c in items if c.get("supplier")]
+    return (exact or sup or items or [None])[0]
+
+
+def purchase_to_onfact(db, sup, number, d, lines, pdf_b64, file_name, vat_rate):
+    contact = find_supplier(db, sup, get_setting(db, "supplier_vat:" + sup, ""))
+    if not contact:
+        raise RuntimeError(f"Leverancier '{sup}' niet gevonden in onFact. Maak hem daar eenmalig aan als contact (leverancier).")
+    plines = []
+    for l in lines:
+        pid = l.get("product_id")
+        ofid = db.execute("SELECT onfact_id FROM products WHERE id=?", (pid,)).fetchone()[0] if pid else None
+        pl = {"name": (f"[{l['code']}] " if l.get("code") else "") + l["desc"][:200], "quantity": float(l["qty"]),
+              "price_excl": {"_": float(l["price"])}, "vat": vat_rate}
+        if ofid:
+            pl["product_id"] = ofid
+        plines.append(pl)
+    payload = {"date": d, "type": "invoice", "supplier_id": contact["id"], "supplier_name": contact.get("name") or sup,
+               "currency_id": "EUR", "nota": f"Factuur {number} – ingelezen via Stockbeheer", "purchase_lines": plines}
+    res = onfact_send(db, "POST", "purchases.json", payload)
+    pur_id = res.get("id")
+    att = "geen PDF"
+    if pur_id and pdf_b64:
+        try:
+            onfact_send(db, "POST", f"purchases/{pur_id}/attachments.json",
+                        {"name": file_name or f"{number}.pdf", "filename": file_name or f"{number}.pdf", "extension": "pdf",
+                         "file": pdf_b64.split(",")[-1]})
+            att = "PDF als bijlage toegevoegd"
+        except RuntimeError as e:
+            att = f"PDF kon niet als bijlage toegevoegd worden ({e})"
+    return {"onfact_id": pur_id, "contact": contact.get("name"), "attachment": att}
 
 
 # ---------------------------------------------------------------- bestellen
@@ -1054,6 +1249,8 @@ def purchase_preview(db, name, data_b64):
     inv["file_name"] = name
     inv["duplicate"] = bool(db.execute("SELECT 1 FROM purchase_docs WHERE supplier=? AND number=?", (sup, inv["number"])).fetchone()) if inv["number"] else False
     inv["default_group"] = int(get_setting(db, "supplier_group:" + sup, "0") or 0) or None
+    inv["to_onfact"] = get_setting(db, "supplier_onfact:" + sup, "0") == "1"
+    inv["onfact_ready"] = bool(get_setting(db, "onfact_key") and get_setting(db, "onfact_company"))
     for l in inv["lines"]:
         pid = None
         how = ""
@@ -1110,9 +1307,31 @@ def purchase_apply(db, b):
         res["in"] += 1
     if len(groups_used) == 1:
         db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", ("supplier_group:" + sup, str(groups_used.pop())))
-    db.execute("INSERT INTO purchase_docs(supplier,number,date,total,lines,file_name) VALUES(?,?,?,?,?,?)",
-               (sup, number, d, b.get("total"), res["in"], b.get("file_name", "")))
+    doc_id = db.execute("INSERT INTO purchase_docs(supplier,number,date,total,lines,file_name) VALUES(?,?,?,?,?,?)",
+                        (sup, number, d, b.get("total"), res["in"], b.get("file_name", ""))).lastrowid
     db.commit()
+    if b.get("to_onfact"):
+        db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", ("supplier_onfact:" + sup, "1"))
+        db.commit()
+        booked = []
+        for l in b["lines"]:
+            if l.get("action") == "skip":
+                continue
+            pid = l.get("product_id")
+            if not pid and l.get("code"):
+                r_ = db.execute("SELECT product_id FROM supplier_codes WHERE supplier=? AND code=?", (sup, l["code"])).fetchone()
+                pid = r_[0] if r_ else None
+            booked.append(dict(l, product_id=pid))
+        try:
+            r = purchase_to_onfact(db, sup, number, d, booked, b.get("pdf"), b.get("file_name"), float(b.get("vat_rate") or 0))
+            db.execute("UPDATE purchase_docs SET onfact_id=? WHERE id=?", (r["onfact_id"], doc_id))
+            db.commit()
+            res["onfact"] = r
+        except RuntimeError as e:
+            res["onfact_error"] = str(e)
+    elif b.get("supplier"):
+        db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", ("supplier_onfact:" + sup, "0"))
+        db.commit()
     return res
 
 
@@ -1715,6 +1934,35 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True}
         if m == "GET" and path == "/api/dashboard":
             return dashboard(db, g)
+        if m == "GET" and path == "/api/sales":
+            return {"since": get_setting(db, "sales_since", ""), "pending": sales_pending(db),
+                    "done": rows(db.execute("SELECT kind, onfact_id, number, date, customer, status FROM onfact_docs WHERE status<>'open' ORDER BY date DESC LIMIT 30"))}
+        if m == "POST" and path == "/api/sales/since":
+            db.execute("INSERT OR REPLACE INTO settings VALUES('sales_since',?)", (self.body()["since"],))
+            db.commit()
+            return {"ok": True}
+        if m == "POST" and path == "/api/sales/fetch":
+            return start_job(sales_fetch, db)
+        if m == "POST" and path == "/api/sales/apply":
+            b = self.body()
+            return sales_apply(db, b["kind"], int(b["onfact_id"]), b.get("choices"), bool(b.get("ignore")))
+        if m == "POST" and path == "/api/purchase/onfact_delete":
+            b = self.body()
+            onfact_send(db, "DELETE", f"purchases/{int(b['onfact_id'])}.json", None)
+            db.execute("UPDATE purchase_docs SET onfact_id=NULL WHERE onfact_id=?", (int(b["onfact_id"]),))
+            db.commit()
+            return {"ok": True}
+        if m == "GET" and path == "/api/components":
+            return rows(db.execute("SELECT c.child_id, c.qty, p.name, p.color, g.name AS group_name FROM components c JOIN products p ON p.id=c.child_id JOIN groups g ON g.id=p.group_id WHERE c.parent_id=?", (int(qs["product"]),)))
+        if m == "POST" and path == "/api/components":
+            b = self.body()
+            par = int(b["product"])
+            db.execute("DELETE FROM components WHERE parent_id=?", (par,))
+            for c in b.get("items", []):
+                if int(c["child_id"]) != par and float(c.get("qty") or 0) > 0:
+                    db.execute("INSERT OR REPLACE INTO components VALUES(?,?,?)", (par, int(c["child_id"]), float(c["qty"])))
+            db.commit()
+            return {"ok": True}
         if m == "GET" and path == "/api/suppliers":
             return {"suppliers": suppliers(db), "groups": rows(db.execute("SELECT id, name, supplier FROM groups ORDER BY sort, name"))}
         if m == "POST" and path == "/api/suppliers/groups":

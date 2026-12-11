@@ -1,6 +1,6 @@
 {
-  "version": "1.12.1",
-  "notes": "Bestellen: zelf artikels toevoegen (los van het voorstel) en een open bestelling aanpassen",
-  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.12.1.zip",
-  "sha256": "a9b1a0f5ace1b6341bc42f93f5e2e478a80d1327fc0eccde13a8e47cb69597c1"
+  "version": "1.13.0",
+  "notes": "Verkopen en creditnota's uit onFact automatisch van de stock (na goedkeuring), samengestelde artikels, en aankoopfacturen optioneel naar onFact met PDF als bijlage.",
+  "url": "https://raw.githubusercontent.com/davevh/stockbeheer/main/updates/stockbeheer-1.13.0.zip",
+  "sha256": "7b8df9acc4ae4fec1db28942925def2a203da7a7aae9e8d0efce30808bb02326"
 }
